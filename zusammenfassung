@@ -1,0 +1,184 @@
+## Das Problem
+
+Code Coverage zeigt, welche Zeilen ein Test wirklich ausführt. Auf dem PC macht das Gcov: Der Compiler baut Zähler ein, das Programm läuft, am Ende schreibt es die Zahlen in eine Datei.
+
+Auf einem Mikrocontroller geht das nicht gut:
+- wenig Speicher (RAM)
+- kein Dateisystem
+- das Programm hat kein Ende, es läuft in einer Endlosschleife
+- die Messung selbst verändert das Timing (probe effect)
+
+Wir haben das getestet: Gcov scheitert auf AVR und STM32 schon beim Linken (`undefined reference to __gcov_exit`). Das bestätigt, dass es kein Werkzeug-Problem ist, sondern strukturell für Bare-Metal-Targets gilt.
+
+## Die Idee
+
+Ein leichtes eigenes Tool:
+- Ein Bit pro Marker statt ein ganzer Zähler
+- Kein Dateisystem, Ergebnisse gehen per UART zum PC
+- Marker setzt ein Parser automatisch, nicht von Hand
+
+## Ablauf
+
+C-Datei (Original)
+   -> Parser setzt Marker automatisch
+   -> instrumentierte C-Datei + Tabelle (ID -> Datei/Zeile/Funktion)
+   -> Compiler + Linker
+   -> .elf / .hex
+   -> Flashen aufs Board
+   -> Programm läuft, Marker setzen Bits im RAM
+   -> PC sendet Kommando
+   -> Board schickt gesetzte IDs per UART
+   -> PC-Skript macht daraus einen lesbaren Report
+
+
+## Schritt 1: Marker automatisch einfügen
+
+Ein Parser (tree-sitter) liest die C-Datei und versteht ihre Struktur. Er findet jede Anweisung und merkt sich genau, wo sie beginnt.
+
+Ausgangscode:
+
+```c
+int add(int a, int b)
+{
+    return a + b;
+}
+```
+
+Nach der Instrumentierung:
+
+```c
+int add(int a, int b)
+{
+    cov_mark(0); return a + b;
+}
+```
+
+Gleichzeitig entsteht eine Tabelle:
+
+```
+id,file,line,function
+0,raw_main.c,3,add
+```
+
+Warum ein Parser und nicht von Hand? Bei tausenden Zeilen ist Handarbeit zu langsam und fehleranfällig.
+
+---
+
+## Schritt 2: Ein Bit pro Marker (Bitmap)
+
+```c
+static uint8_t bitmap[(COV_MAX_PROBES + 7) / 8];
+
+void cov_mark(unsigned int id)
+{
+    if (id >= COV_MAX_PROBES) return;
+    bitmap[id / 8] |= (uint8_t)(1u << (id % 8));
+}
+```
+
+- `id / 8` sagt, in welchem Byte der Marker liegt
+- `id % 8` sagt, welches Bit in diesem Byte
+- `1u << (id % 8)` baut eine Maske mit nur diesem einen Bit gesetzt
+- `|=` setzt nur dieses Bit, alle anderen Bits im Byte bleiben unverändert
+
+Ein Bit sagt nur "erreicht" oder "nie erreicht", nicht wie oft. Bei 64 Markern reichen 8 Bytes RAM.
+
+**Interrupt-Sicherheit:** Damit ein Interrupt nicht mitten im Bit-Setzen dazwischenfunkt, sind kurz die Interrupts gesperrt:
+- AVR: `ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { ... }`
+- STM32: PRIMASK-Register direkt per Inline-Assembler (kein CMSIS-Header nötig)
+
+---
+
+## Schritt 3: Kompilieren und Flashen
+
+Ein Cross-Compiler übersetzt den Code für den Zielchip, nicht für den PC (`avr-gcc` für AVR, `arm-none-eabi-gcc` für STM32). Der Linker setzt alle Teile zusammen und legt fest, was in Flash und was in RAM liegt.
+
+Geflasht wird:
+- AVR: `avrdude` über den eingebauten Bootloader
+- STM32: `openocd` über den ST-LINK-Debugger
+
+---
+
+## Schritt 4: Terminierung, wann wird gesendet
+
+Ein Embedded-Programm hat kein Ende. Es braucht einen Auslöser, der sagt "jetzt senden", vier Strategien gebaut (Proposal FF3):
+
+**Host-Kommando:** Der PC sendet `'D'`, ein UART-Interrupt setzt ein Flag, die Hauptschleife sendet.
+
+```c
+ISR(USART0_RX_vect) {
+    if (UDR0 == 'D') dump_requested = 1;
+}
+
+int main(void) {
+    ...
+    while (1) {
+        if (dump_requested) {
+            dump_requested = 0;
+            cov_dump_uart();
+        }
+    }
+}
+```
+
+Die ISR bleibt bewusst kurz (nur Byte lesen, Flag setzen), damit sie andere Interrupts nicht blockiert. Die eigentliche Arbeit macht die Hauptschleife.
+
+**Timer:** Sendet automatisch alle paar Sekunden, kein Host-Eingriff nötig.
+
+**Sättigung:** Prüft periodisch, ob sich die Bitmap verändert hat. Bleibt sie eine Zeit lang gleich, wird einmalig gesendet.
+
+**Idle-Erkennung:** Nur unter RTOS. Sendet, sobald der Scheduler in den Idle-Task wechselt (nichts mehr zu tun).
+
+---
+
+## Schritt 5: Der Dump per UART
+
+```c
+void cov_dump_uart(void)
+{
+    for (unsigned int id = 0; id < COV_MAX_PROBES; id++) {
+        if (cov_is_covered(id)) {
+            sprintf(buf, "%u\r\n", id);
+            uart_puts(buf);
+        }
+    }
+}
+```
+
+Der Controller sendet nur nackte Zahlen, keine Dateinamen oder Zeilen. Das spart RAM, Flash und Sendezeit.
+
+Ergebnis am PC:
+
+```
+=== coverage dump start ===
+0
+1
+=== coverage dump end ===
+```
+
+Marker 2 fehlt in der Liste. Das bedeutet: nie erreicht.
+
+---
+
+## Schritt 6: Report am PC
+
+Ein Python-Skript verbindet sich über UART, sendet `'D'`, sammelt die empfangenen IDs und gleicht sie mit der Tabelle aus Schritt 1 ab:
+
+```
+Coverage Report (2/3 probes, 66.7%)
+  [COVERED    ] id=0  raw_main.c:3   (add)
+  [COVERED    ] id=1  raw_main.c:8   (subtract)
+  [NOT COVERED] id=2  raw_main.c:13  (unused_function)
+```
+
+Funktioniert für beide Plattformen mit demselben Skript, nur Port und Baudrate unterscheiden sich (`--port`, `--baud`).
+
+
+
+STM32 ist bei Flash und Zyklen durchgehend günstiger, RAM-Overhead ist bei beiden gleich (hängt nur von der Anzahl der Marker ab, nicht von der Architektur).
+
+**Gcov-Vergleich:** Auf dem PC funktioniert `--coverage` einwandfrei. Auf AVR und STM32 scheitert es identisch beim Linken. Das bestätigt die Forschungslücke für beide Architekturen.
+
+**RTOS:** FreeRTOS läuft auf beiden Plattformen. Der RTOS-Grundoverhead ist bei AVR ein echtes Problem (RAM-Heap belegt ca. 57% der 8 KB), bei STM32 unproblematisch (ca. 3,6% von 128 KB).
+
+

@@ -65,7 +65,7 @@ def request_dump(port, baud):
 
 def print_report(covered_ids, probe_map):
     total = len(probe_map)
-    covered = len(covered_ids)
+    covered = len([cid for cid in covered_ids if cid in probe_map])
     print(f"Coverage Report ({covered}/{total} probes, {covered/total*100:.1f}%)\n")
 
     for probe_id in sorted(probe_map.keys()):
