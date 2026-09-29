@@ -13,8 +13,8 @@ CFLAGS = -mcpu=cortex-m4 -mthumb -DSTM32F411xE \
 
 LDFLAGS = -T cmsis/stm32f411re.ld -Wl,--gc-sections -nostartfiles --specs=nosys.specs
 
-TARGET = host_command_demo
-SOURCES = host_command_demo_main.c uart.c coverage_dump_uart.c \
+TARGET = m7_integration_stm32
+SOURCES = m7_integration_main.c uart.c coverage_dump_uart.c instrumented_target.c \
   ../m2-static-lib/coverage.c \
   cmsis/system_stm32f4xx.c cmsis/startup_stm32f411xe.s
 

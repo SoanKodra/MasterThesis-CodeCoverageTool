@@ -11,10 +11,10 @@ CC = avr-gcc
 OBJCOPY = avr-objcopy
 AVRDUDE = avrdude
 
-CFLAGS = -mmcu=$(MCU) -DF_CPU=$(F_CPU) -Os
+CFLAGS = -mmcu=$(MCU) -DF_CPU=$(F_CPU) -Os -I..
 
-TARGET = host_command_demo
-SOURCES = host_command_demo_main.c uart.c coverage_dump_uart.c ../coverage.c
+TARGET = m7_integration
+SOURCES = m7_integration_main.c uart.c coverage_dump_uart.c instrumented_target.c ../coverage.c
 
 all: $(TARGET).hex
 
