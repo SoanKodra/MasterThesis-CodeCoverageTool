@@ -1,0 +1,34 @@
+#ifndef COVERAGE_H
+#define COVERAGE_H
+
+#include <stdint.h>
+#include "cov_config.h"   /* vom Parser erzeugt: COV_NUM_PROBES */
+
+/* Ab wie viel Prozent gecoverter Marker das Ruhe-Fenster startet */
+#ifndef COV_THRESHOLD_PERCENT
+#define COV_THRESHOLD_PERCENT 60
+#endif
+
+/* Ruhe-Fenster in ms. Kommt in dieser Zeit kein neuer Marker, wird beendet.
+   Jeder neue Marker startet das Fenster von vorne. */
+#ifndef COV_QUIET_MS
+#define COV_QUIET_MS 60000UL
+#endif
+
+/* Notausstieg: nach so vielen ms wird auf jeden Fall beendet. 0 = aus. */
+#ifndef COV_MAX_MS
+#define COV_MAX_MS 0UL
+#endif
+
+void cov_init(void);               /* einmal am Programmstart */
+void cov_mark(unsigned int id);    /* vom Parser eingefügt */
+int  cov_poll(void);               /* regelmäßig aufrufen, 1 = beendet */
+void cov_dump(void);               /* sofort senden */
+int  cov_is_covered(unsigned int id);
+unsigned int cov_count(void);
+
+/* Muss jede Plattform liefern */
+uint32_t cov_platform_millis(void);
+void     cov_platform_putc(char c);
+
+#endif
