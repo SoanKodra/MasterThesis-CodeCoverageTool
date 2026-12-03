@@ -27,20 +27,23 @@ def read_map(path):
 
 
 def read_dump_lines(lines):
-    """Gibt die IDs zwischen Start- und Endzeile zurück. None, wenn kein Ende."""
+    """Gibt (IDs, Zeit in ms oder None) zurück. None, wenn kein Dump-Ende kam."""
     ids = set()
+    time_ms = None
     inside = False
     for raw in lines:
         line = raw.strip()
         if line == START:
             inside = True
             ids = set()
+            time_ms = None
         elif line == END and inside:
-            return ids
+            return ids, time_ms
+        elif inside and line.startswith("# time_ms="):
+            time_ms = int(line.split("=", 1)[1])
         elif inside and line.isdigit():
             ids.add(int(line))
     return None
-
 
 def serial_lines(port, baud, timeout):
     import serial
@@ -75,11 +78,12 @@ def main():
     probes = read_map(args.map)
     if args.file:
         with open(args.file) as fh:
-            ids = read_dump_lines(fh)
+            result = read_dump_lines(fh)
     else:
-        ids = read_dump_lines(serial_lines(args.port, args.baud, args.timeout))
-    if ids is None:
+        result = read_dump_lines(serial_lines(args.port, args.baud, args.timeout))
+    if result is None:
         sys.exit("Fehler: kein vollständiger Dump empfangen")
+    ids, time_ms = result
 
     unknown = sorted(i for i in ids if i not in probes)
     covered = {i for i in ids if i in probes}
@@ -87,6 +91,8 @@ def main():
     pct = 100.0 * len(covered) / total if total else 0.0
 
     print(f"Coverage: {len(covered)}/{total} Marker ({pct:.1f}%)")
+    if time_ms is not None:
+        print(f"Zeit vom Start bis zum Dump (Zeit des Boards): {time_ms / 1000:.2f} s")
     if unknown:
         print(f"Warnung: {len(unknown)} unbekannte IDs im Dump: {unknown[:10]}")
 

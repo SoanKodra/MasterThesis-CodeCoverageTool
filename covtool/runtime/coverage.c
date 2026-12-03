@@ -76,11 +76,21 @@ static void put_uint(unsigned int v)
     do { buf[n++] = (char)('0' + v % 10); v /= 10; } while (v);
     while (n) cov_platform_putc(buf[--n]);
 }
+static void put_u32(uint32_t v)
+{
+    char buf[11];
+    int n = 0;
+    do { buf[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+    while (n) cov_platform_putc(buf[--n]);
+}
 
 void cov_dump(void)
 {
     unsigned int id;
     put_str("=== coverage dump start ===\r\n");
+    put_str("# time_ms=");
+    put_u32(cov_platform_millis() - start_ms);
+    put_str("\r\n");
     for (id = 0; id < COV_NUM_PROBES; id++) {
         if (cov_is_covered(id)) {
             put_uint(id);
