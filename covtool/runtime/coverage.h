@@ -28,6 +28,7 @@ int  cov_is_covered(unsigned int id);
 unsigned int cov_count(void);
 
 /* Muss jede Plattform liefern */
+void     cov_platform_init(void);     /* Zeit und UART starten */
 uint32_t cov_platform_millis(void);
 void     cov_platform_putc(char c);
 
