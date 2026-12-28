@@ -155,9 +155,26 @@ Zeigt: das Problem ist nicht "AVR ist zu schwach", sondern strukturell für alle
 
 ---
 
-## Offene Punkte
+## Neues generisches Tool (covtool)
 
-- [ ] Großes Referenzprojekt (60-70+ Funktionen, echtes GitHub-Repo) für beide Plattformen
-- [ ] Branch Coverage als optionale Erweiterung (M9)
-- [ ] Quantitativer Vergleich der vier Terminierungsstrategien (bisher nur einzeln verifiziert, nicht gegeneinander gemessen)
-- [ ] Ordnerstruktur: STM32-Code liegt gesammelt in einem Ordner, nicht wie bei AVR nach Meilenstein aufgeteilt (bewusst so gelassen, um AVR-Code nicht anzufassen)
+Nach dem Gespräch neu aufgebaut in `covtool/`, der alte Code (M1 bis M8) bleibt als Referenz unverändert. Anforderungen: zwei Plattformen (AVR, STM32), beliebiger C-Code, Auswahl der Abdeckungsart am Anfang, Terminierung über Schwelle und Zeitfenster.
+
+**Aufbau:**
+- `instrument/instrument.py`: Parser (tree-sitter), Modi `function`, `statement`, `loop`, Option `--exclude`, schreibt `probe_map.csv` und `cov_config.h` (Anzahl der Marker). Anweisungen ohne Klammern bekommen automatisch welche.
+- `runtime/coverage.c/.h`: Bitmap mit `COV_NUM_PROBES`, `cov_mark()`, `cov_poll()`, `cov_dump()`. Plattformabhängig sind nur `cov_platform_init/millis/putc`.
+- `platform/stm32`, `platform/avr`: Zeit ohne Interrupt (TIM2 beim STM32, Timer1 mit Polling beim AVR), UART.
+- `host/report.py`: liest den Dump (Port oder Datei) und gleicht ihn mit `probe_map.csv` ab, zeigt auch die Zeit des Boards.
+
+**Terminierung:** Polling statt Interrupt. Ab 60 % gecoverter Marker startet ein Ruhe-Fenster (60 s), jeder neue Marker startet es neu, danach Dump. Schwelle, Fenster und ein Notausstieg (`COV_MAX_MS`) sind per `-D` einstellbar.
+
+**Messungen (Board-Uhr, Demo mit 11 Markern, Fenster 5 s):** STM32 8,00 s, AVR 8,04 s, beide 10/11 Marker.
+
+**Fremdcode tinyexpr (unverändert, nur `tinyexpr.c` instrumentiert):**
+- Anweisungsmodus: 408 Marker, 177 abgedeckt (43,4 %), auf STM32 und AVR dieselben 177 Marker (Reports per `diff` identisch). Ende nach 15 s über den Notausstieg, weil 60 % nicht erreicht wurden.
+- Funktionsmodus: 46 Marker, 21 abgedeckt (45,7 %). Mit Schwelle 40 % Ende nach 5,01 s über das Ruhe-Fenster.
+- Schleifenmodus: 19 Marker, 7 abgedeckt (36,8 %).
+
+**Bekannte Grenzen:**
+- 11 Stellen in `tinyexpr.c` werden nicht instrumentiert (Parse-Fehler durch `#ifdef` mitten in Initialisierern und Makroaufrufe wie `TE_FUN(void*)(...)` in `case`-Zweigen).
+- `cov_poll()` muss regelmäßig in der Hauptschleife laufen (beim AVR mindestens einmal pro Sekunde wegen des 16-Bit-Timers). Der Aufruf steht noch im Testprogramm und wird nicht automatisch eingefügt.
+- Der ST-LINK puffert UART-Ausgaben, ein Dump vor dem Öffnen des Ports wird trotzdem noch gelesen.
