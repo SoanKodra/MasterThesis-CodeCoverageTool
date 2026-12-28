@@ -5,11 +5,16 @@ covtool Parser: setzt cov_mark(id) in fremden C-Code.
 Aufruf:
   python3 instrument.py <datei_oder_ordner> --mode statement --out build
   python3 instrument.py projekt --mode statement --out build/p --exclude "test*" --exclude "example*"
+  python3 instrument.py projekt --mode function --hooks baremetal --out build/p
 
 Modi:
   function   ein Marker am Anfang jeder Funktion
   statement  ein Marker vor jeder Anweisung
   loop       ein Marker am Anfang jedes Schleifenkörpers (for, while, do)
+
+Hooks (optional):
+  baremetal  cov_init() am Anfang von main, cov_poll() in der ersten Endlosschleife
+  freertos   nur cov_init() in main, cov_poll() läuft über den Idle-Hook
 
 Ergebnis im Ausgabeordner:
   die instrumentierten .c-Dateien (Rest vom Projekt wird mitkopiert)
@@ -153,7 +158,68 @@ def collect_probes(root, src, mode):
     return probes, skipped
 
 
-def instrument_file(path, root, mode, next_id, rows):
+INFINITE_CONDS = {"1", "true", "TRUE"}
+
+
+def is_infinite_loop(node, src):
+    t = node.type
+    if t in ("while_statement", "do_statement"):
+        cond = node.child_by_field_name("condition")
+        if cond is None:
+            return False
+        c = text(cond, src).strip().strip("()").strip()
+        return c in INFINITE_CONDS
+    if t == "for_statement":
+        return all(node.child_by_field_name(f) is None
+                   for f in ("initializer", "condition", "update"))
+    return False
+
+
+def find_hooks(root, src, hooks):
+    """Sucht main() und die erste Endlosschleife darin.
+    Gibt (edits, info) zurück. edits = Liste aus (Position, Text),
+    info = Beschreibung für die Konsole, oder None wenn kein main."""
+    main_def = None
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        if n.type == "function_definition" and function_name(n, src) == "main":
+            main_def = n
+            break
+        if n.type != "ERROR":
+            stack.extend(n.children)
+    if main_def is None:
+        return [], None
+    body = main_def.child_by_field_name("body")
+    if body is None or body.type != "compound_statement":
+        return [], None
+
+    edits = [(body.start_byte + 1, " cov_platform_init(); cov_init();")]
+    info = {"main_line": main_def.start_point[0] + 1, "loop_line": None}
+    if hooks == "baremetal":
+        loops = []
+        stack = [body]
+        while stack:
+            n = stack.pop()
+            if n.type in ("while_statement", "do_statement", "for_statement") \
+                    and is_infinite_loop(n, src):
+                loops.append(n)
+            if n.type != "ERROR":
+                stack.extend(n.children)
+        if loops:
+            loop = min(loops, key=lambda n: n.start_byte)
+            lb = loop.child_by_field_name("body")
+            if lb is not None:
+                if lb.type == "compound_statement":
+                    edits.append((lb.start_byte + 1, " cov_poll();"))
+                else:
+                    edits.append((lb.start_byte, "{ cov_poll(); "))
+                    edits.append((lb.end_byte, " }"))
+                info["loop_line"] = loop.start_point[0] + 1
+    return edits, info
+
+
+def instrument_file(path, root, mode, next_id, rows, hooks="none"):
     src = path.read_bytes()
     tree = parser.parse(src)
     if tree.root_node.has_error:
@@ -168,6 +234,13 @@ def instrument_file(path, root, mode, next_id, rows):
     rel = path.relative_to(root).as_posix()
     edits = []
     seq = 0
+    hook_info = None
+    if hooks != "none":
+        hook_edits, hook_info = find_hooks(tree.root_node, src, hooks)
+        # negative Reihenfolge: Hooks stehen an gleicher Stelle vor den Markern,
+        # sonst würde cov_init() einen davor gesetzten Marker wieder löschen
+        for i, (pos, txt) in enumerate(hook_edits):
+            edits.append((pos, i - len(hook_edits) - 1, txt))
     for p in probes:
         pid = next_id
         next_id += 1
@@ -183,7 +256,7 @@ def instrument_file(path, root, mode, next_id, rows):
 
     # #line 1 sorgt dafür, dass Zeilennummern wie im Original bleiben
     header = b'#include "coverage.h"\n#line 1\n'
-    return header + bytes(out), next_id, len(probes), skipped
+    return header + bytes(out), next_id, len(probes), skipped, hook_info
 
 
 def main():
@@ -194,6 +267,12 @@ def main():
     ap.add_argument("--exclude", action="append", default=[], metavar="MUSTER",
                     help="Dateien nicht instrumentieren (z.B. 'test*'), "
                          "mehrfach möglich. Muster gilt für Pfad und Dateiname")
+    ap.add_argument("--hooks", choices=["none", "baremetal", "freertos"],
+                    default="none",
+                    help="cov_init()/cov_poll() automatisch einfügen. "
+                         "baremetal: Init am Anfang von main, Poll in der ersten "
+                         "Endlosschleife. freertos: nur Init (Poll über den "
+                         "Idle-Hook)")
     ap.add_argument("--force", action="store_true",
                     help="Ausgabeordner überschreiben, falls er existiert")
     args = ap.parse_args()
@@ -234,12 +313,27 @@ def main():
     rows = []
     next_id = 0
     total_skipped = 0
+    hook_found = None
     for f in files:
-        data, next_id, n, skipped = instrument_file(f, root, args.mode,
-                                                    next_id, rows)
+        data, next_id, n, skipped, hook_info = instrument_file(
+            f, root, args.mode, next_id, rows, args.hooks)
         total_skipped += skipped
         (out / f.relative_to(root)).write_bytes(data)
         print(f"  {f.relative_to(root)}: {n} Marker")
+        if hook_info is not None:
+            hook_found = (f.relative_to(root), hook_info)
+            print(f"    main() in Zeile {hook_info['main_line']}: "
+                  f"cov_platform_init() und cov_init() eingefügt")
+            if args.hooks == "baremetal":
+                if hook_info["loop_line"]:
+                    print(f"    Endlosschleife in Zeile {hook_info['loop_line']}: "
+                          f"cov_poll() eingefügt")
+                else:
+                    print("    WARNUNG: keine Endlosschleife in main() gefunden. "
+                          "cov_poll() selbst in die Hauptschleife setzen.")
+            else:
+                print("    FreeRTOS: cov_poll() muss im Idle-Hook laufen "
+                      "(runtime/cov_freertos.c).")
 
     with open(out / "probe_map.csv", "w", newline="") as fh:
         w = csv.writer(fh)
@@ -250,6 +344,9 @@ def main():
         "#ifndef COV_CONFIG_H\n#define COV_CONFIG_H\n"
         f"#define COV_NUM_PROBES {next_id}\n#endif\n")
 
+    if args.hooks != "none" and hook_found is None:
+        print("\nWARNUNG: kein main() gefunden. cov_platform_init(), cov_init() "
+              "und cov_poll() selbst einfügen.")
     for f in skipped_files:
         print(f"  {f.relative_to(root)}: ausgeschlossen")
     print(f"\nModus {args.mode}: {next_id} Marker in {len(files)} Datei(en)")
