@@ -14,6 +14,7 @@ Beispiele:
 """
 import argparse
 import fnmatch
+import json
 import shlex
 import subprocess
 import sys
@@ -54,11 +55,54 @@ def matches(rel, name, patterns):
                for p in patterns)
 
 
+CONFIG_NAME = "covtool.json"
+PATH_KEYS = {"config_dir", "kernel", "cmsis", "out", "project"}
+PATH_LIST_KEYS = {"includes", "extra"}
+KEY_ALIASES = {"include": "includes", "define": "defines"}
+
+
+def load_config(path, ap):
+    """Liest eine Projektdatei (JSON) und gibt ein dict fuer set_defaults zurueck.
+    Relative Pfade zaehlen ab dem Ordner der Datei."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        sys.exit(f"Fehler: Projektdatei {path} nicht lesbar: {e}")
+    if not isinstance(data, dict):
+        sys.exit(f"Fehler: {path} muss ein JSON-Objekt sein")
+    actions = {a.dest: a for a in ap._actions}
+    allowed = set(actions) - {"help", "config"}
+    base = path.parent
+
+    def absolute(v):
+        q = Path(str(v)).expanduser()
+        return str(q if q.is_absolute() else (base / q).resolve())
+
+    cfg = {}
+    for key, val in data.items():
+        if key.startswith("_"):          # Kommentar
+            continue
+        dest = KEY_ALIASES.get(key, key).replace("-", "_")
+        if dest not in allowed:
+            sys.exit(f"Fehler: unbekannter Schluessel '{key}' in {path}")
+        if isinstance(actions[dest].default, list):
+            if not isinstance(val, list):
+                val = [val]
+            val = [str(v) for v in val]
+            if dest in PATH_LIST_KEYS:
+                val = [absolute(v) for v in val]
+        elif dest in PATH_KEYS:
+            val = absolute(val)
+        cfg[dest] = val
+    return cfg
+
+
 def main():
     ap = argparse.ArgumentParser(description="covtool: instrumentieren, bauen, "
                                  "flashen, Report")
-    ap.add_argument("project", help="C-Datei oder Projektordner")
-    ap.add_argument("--platform", choices=list(PLATFORMS), required=True)
+    ap.add_argument("project", nargs="?",
+                    help="C-Datei oder Projektordner (oder 'project' in der Projektdatei)")
+    ap.add_argument("--platform", choices=list(PLATFORMS))
     ap.add_argument("--mode", choices=["function", "statement", "loop"],
                     default="statement")
     ap.add_argument("--rtos", choices=["none", "freertos"], default="none")
@@ -98,7 +142,27 @@ def main():
                     help="Compiler-Ausgabe immer zeigen")
     ap.add_argument("--dry-run", action="store_true",
                     help="Befehle nur anzeigen, nichts ausführen")
+    ap.add_argument("--config", metavar="DATEI",
+                    help="Projektdatei (JSON). Standard: <projekt>/covtool.json, "
+                         "falls vorhanden. Kommandozeile gewinnt, Listen werden ergaenzt")
+    known, _ = ap.parse_known_args()
+    cfg_file = None
+    if known.config:
+        cfg_file = Path(known.config).expanduser().resolve()
+    elif known.project:
+        cand = Path(known.project).expanduser().resolve() / CONFIG_NAME
+        if cand.is_file():
+            cfg_file = cand
+    if cfg_file is not None:
+        if not cfg_file.is_file():
+            sys.exit(f"Fehler: Projektdatei {cfg_file} gibt es nicht")
+        ap.set_defaults(**load_config(cfg_file, ap))
+        print(f"Projektdatei: {cfg_file}")
     args = ap.parse_args()
+    if args.project is None:
+        ap.error("Projekt fehlt (auf der Kommandozeile oder als 'project' in der Projektdatei)")
+    if args.platform is None:
+        ap.error("--platform fehlt (auf der Kommandozeile oder in der Projektdatei)")
 
     steps = [s.strip() for s in args.steps.split(",") if s.strip()]
     for s in steps:

@@ -1,0 +1,9 @@
+{
+  "_comment": "heatshrink mit den eigenen Tests (Kopie mit kleinerer Groessengrenze, Entscheidungen 42 bis 44)",
+  "project": "~/testprojekte/heatshrink_small",
+  "exclude": ["test_heatshrink_static.c"],
+  "extra": ["../examples/heatshrink/hs_tests.c"],
+  "define": ["HEATSHRINK_DYNAMIC_ALLOC=0", "GREATEST_USE_TIME=0", "main=hs_test_main"],
+  "quiet_ms": 5000,
+  "max_ms": 100000
+}

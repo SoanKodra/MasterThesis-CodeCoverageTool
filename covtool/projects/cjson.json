@@ -1,0 +1,10 @@
+{
+  "_comment": "cJSON direkt aus dem geklonten Repo, mit eigenem Treiber (Entscheidung 47)",
+  "project": "~/testprojekte/cJSON",
+  "skip": ["tests/*", "test.c", "cJSON_Utils.c", "fuzzing/*"],
+  "extra": ["../examples/cjson/cj_api.c"],
+  "loop_macro": ["cJSON_ArrayForEach"],
+  "threshold": 0,
+  "quiet_ms": 3000,
+  "max_ms": 100000
+}
