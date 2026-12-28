@@ -23,6 +23,7 @@ Ergebnis im Ausgabeordner:
 """
 import argparse
 import fnmatch
+import re
 import csv
 import shutil
 import sys
@@ -35,6 +36,21 @@ C_LANGUAGE = Language(tree_sitter_c.language())
 parser = Parser(C_LANGUAGE)
 
 MODES = ["function", "statement", "loop"]
+
+# FreeRTOS schreibt Task-Funktionen mit Makros, die der Parser nicht kennt:
+#   static portTASK_FUNCTION( vName, pvParameters )
+# Nur fuer die Kopie, die der Parser sieht, wird daraus normales C:
+#   void vName(void *pvParameters)
+# Die Kopie ist gleich lang, damit alle Positionen und Zeilen stimmen.
+TASK_MACRO = re.compile(
+    rb"\b(portTASK_FUNCTION_PROTO|portTASK_FUNCTION)[ \t]*\([ \t]*(\w+)[ \t]*,[ \t]*(\w+)[ \t]*\)")
+
+
+def mask_macros(src):
+    def repl(m):
+        new = b"void " + m.group(2) + b"(void *" + m.group(3) + b")"
+        return new + b" " * (len(m.group(0)) - len(new))
+    return TASK_MACRO.sub(repl, src)
 
 LOOP_TYPES = {"for_statement", "while_statement", "do_statement"}
 SIMPLE_TYPES = {"expression_statement", "return_statement", "break_statement",
@@ -220,7 +236,8 @@ def find_hooks(root, src, hooks):
 
 
 def instrument_file(path, root, mode, next_id, rows, hooks="none"):
-    src = path.read_bytes()
+    orig = path.read_bytes()
+    src = mask_macros(orig)   # gleich lange Kopie fuer den Parser
     tree = parser.parse(src)
     if tree.root_node.has_error:
         lines = error_lines(tree.root_node)
@@ -250,7 +267,7 @@ def instrument_file(path, root, mode, next_id, rows, hooks="none"):
             seq += 1
 
     # von hinten nach vorne einfügen, damit Positionen davor gültig bleiben
-    out = bytearray(src)
+    out = bytearray(orig)
     for pos, _, txt in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
         out[pos:pos] = txt.encode("utf-8")
 
