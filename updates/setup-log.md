@@ -253,3 +253,17 @@ Gemessen (STM32, statement): 1241 Marker, 325 abgedeckt (26,2 %). Der Parser kan
 Befund zur Beendigung (gemessen): Mit Schwelle 60 % und Ruhefenster 5 s kam der Dump erst nach genau 100,00 s (Notausgang --max-ms), weil 26 % die Schwelle nie erreichen. Mit --threshold 0 --quiet-ms 3000 kam der Dump nach 3,15 s, gleiche Abdeckung (325/1241).
 Folgerung: Die Regel "erst ab Schwelle zaehlt das Ruhefenster" passt zu dauerlaufenden Programmen. Fuer einen Treiber, der von selbst endet, passt Schwelle 0 mit Ruhefenster besser. Der Notausgang (max-ms) ist deshalb wichtig und nicht nur Sicherheit.
 Grund fuer die niedrige Abdeckung (nur gelesen, nicht gemessen): test.c ist ein kleines Beispiel, kein vollstaendiger Test. Die Unity-Tests in tests/ decken vermutlich viel mehr ab.
+
+46. Die eigenen Unity-Tests von cJSON gehen mit dem Tool noch nicht
+Was: Die 20 Testdateien in cJSON/tests werden nicht als Treiber benutzt.
+Warum (aus dem Quelltext gelesen): tests/common.h bindet mit #include "../cJSON.c" die Implementierung selbst ein (White-Box-Test). (1) Die Tests wuerden das Original von cJSON.c einbinden und nicht unsere instrumentierte Kopie, es gaebe keine Marker. Bei Anfuehrungszeichen sucht der Compiler zuerst relativ zur Datei, ein -I hilft nicht. (2) Jede der 20 Dateien hat ein eigenes main und ist ein eigenes Programm. Das Tool misst pro Lauf ein Programm und kann die Dumps mehrerer Laeufe noch nicht vereinigen.
+Moegliche Loesung (nicht umgesetzt): Testbaum nachbauen, sodass ../cJSON.c die instrumentierte Datei ist, und die Dumps mehrerer Laeufe vereinigen.
+Grenze fuer die Arbeit: Projekte, deren Tests die Implementierungsdatei per #include einbinden, brauchen Handarbeit.
+
+47. Eigener Treiber fuer cJSON (examples/cjson/cj_api.c) und Plattformunterschied
+Was: Ein eigener Treiber benutzt die oeffentliche Schnittstelle breit (Parsen, Fehlerfaelle, Bauen, Aendern, Vergleichen, Minify, Hooks) und prueft sich selbst (66 Pruefungen, Ausgabe checks= und fails=). Aufruf mit --threshold 0 --quiet-ms 3000.
+Gemessen: Mit test.c als Treiber 325/1241 (26,2 %), mit cj_api.c 973/1241 (78,4 %) auf dem STM32. Die Abdeckung misst also immer Code plus Treiber.
+Gemessen: STM32 checks=66 fails=0, 973/1241, Dump nach 3,06 s. AVR checks=66 fails=2 (Zeilen 39 und 40 im Treiber: erneutes Parsen der ausgegebenen Zeichenkette und Vergleich), 957/1241 (77,1 %), Dump nach 3,17 s. Der AVR braucht 35930 Bytes Code und 873 Bytes statisches RAM.
+Ursache (Quelltext von print_number gelesen, passt zu den Messwerten): sprintf mit %1.17g wird von der AVR-Bibliothek nicht unterstuetzt, die ausgegebene Zahl ist falsch und nicht mehr parsebar. Deshalb fehlen auf dem AVR 18 Marker (14 in cJSON_Compare, 2 in compare_double, 2 in print_number) und ein Marker (print_number Zeile 629) wird nur auf dem AVR erreicht.
+Folgerung: Die Abdeckung haengt von der C-Bibliothek der Plattform ab. Ein Vergleich auf beiden Boards zeigt solche Unterschiede.
+Offen: Die zwei Parse-Fehler an cJSON_ArrayForEach (Zeilen 3158 und 3175) lassen den Schleifenkoerper ohne Marker, die Abdeckung wird dort zu hoch ausgewiesen.
