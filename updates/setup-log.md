@@ -246,3 +246,10 @@ Warum: greatest schreibt mit fprintf(stdout). Ohne Umleitung gäbe es keine Ausg
 Gemessen: Code wächst auf dem STM32 von 7292 auf 41888 Bytes (printf der Bibliothek, nicht heatshrink), AVR 14266 Bytes, RAM statisch 2008 Bytes.
 Beobachtung (gemessen): Die Boardzeit auf dem AVR ist falsch (5,53 s, der STM32 braucht 28,09 s). Ursache (aus dem Aufbau erklärt, nicht getrennt geprüft): Timer1 läuft nach 1,05 s über, cov_platform_millis muss mindestens einmal pro Sekunde laufen, der Test läuft aber ohne cov_poll. Die Abdeckung ist davon nicht betroffen. Offen: Überlauf-Interrupt am Timer oder cov_poll im Treiber.
 Offen: Vergleich der Listen der nicht abgedeckten Marker STM32 gegen AVR bei diesem Test (Summen sind gleich).
+
+45. cJSON mit test.c als Treiber, und die 60-Prozent-Regel bei kleiner Abdeckung
+Was: cJSON.c (3206 Zeilen) wird mit test.c (Beispielprogramm im Hauptordner des Repos, 268 Zeilen, eigenes main) als Treiber getestet. test.c wird gebaut, aber nicht instrumentiert. Treiber examples/cjson/cj_tests.c wie bei heatshrink (main per -D main=cj_test_main umbenannt, _write auf UART).
+Gemessen (STM32, statement): 1241 Marker, 325 abgedeckt (26,2 %). Der Parser kann 8 Stellen nicht lesen (Zeilen 158 bis 160: Funktionszeiger mit CJSON_CDECL, 165 bis 173: Code nur fuer MSVC, 3158 und 3175: Makro cJSON_ArrayForEach). Nur die letzten beiden sind ein echter Verlust (Schleifenkoerper ohne Marker, Abdeckung wird zu hoch ausgewiesen).
+Befund zur Beendigung (gemessen): Mit Schwelle 60 % und Ruhefenster 5 s kam der Dump erst nach genau 100,00 s (Notausgang --max-ms), weil 26 % die Schwelle nie erreichen. Mit --threshold 0 --quiet-ms 3000 kam der Dump nach 3,15 s, gleiche Abdeckung (325/1241).
+Folgerung: Die Regel "erst ab Schwelle zaehlt das Ruhefenster" passt zu dauerlaufenden Programmen. Fuer einen Treiber, der von selbst endet, passt Schwelle 0 mit Ruhefenster besser. Der Notausgang (max-ms) ist deshalb wichtig und nicht nur Sicherheit.
+Grund fuer die niedrige Abdeckung (nur gelesen, nicht gemessen): test.c ist ein kleines Beispiel, kein vollstaendiger Test. Die Unity-Tests in tests/ decken vermutlich viel mehr ab.
