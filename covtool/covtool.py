@@ -78,8 +78,10 @@ def main():
                     help="Compiler-Definition, z.B. -D HEATSHRINK_DYNAMIC_ALLOC=0")
     ap.add_argument("--loop-macro", action="append", default=[], metavar="NAME",
                     help="Makro, das wie eine Schleife benutzt wird (z.B. cJSON_ArrayForEach)")
-    ap.add_argument("--active-lines", action="store_true",
-                    help="Marker in vom Praeprozessor abgeschaltetem Code (#if) weglassen (gcc -E)")
+    ap.add_argument("--no-active-lines", action="store_true",
+                    help="Marker in vom Praeprozessor abgeschaltetem Code (#if) "
+                         "trotzdem setzen (Standard: weglassen, per gcc -E)")
+    ap.add_argument("--active-lines", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--no-hooks", action="store_true",
                     help="cov_init()/cov_poll() nicht automatisch einfügen")
     ap.add_argument("--threshold", type=int, help="Schwelle in Prozent (60)")
@@ -137,7 +139,7 @@ def main():
             cmd += ["--exclude", p]
         for nm in args.loop_macro:
             cmd += ["--loop-macro", nm]
-        if args.active_lines:
+        if not args.no_active_lines:
             if args.platform == "stm32":
                 cc = "arm-none-eabi-gcc"
                 flags = ["-mcpu=cortex-m4", "-mthumb", "-DSTM32F411xE"]

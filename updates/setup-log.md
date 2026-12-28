@@ -282,3 +282,11 @@ Beobachtung: Die 7 verlorenen abgedeckten Marker sind sehr wahrscheinlich LOG(..
 Definition: Gezaehlt werden Anweisungen, die nach dem Praeprozessor noch Zeichen erzeugen. Eine Anweisung, die zu nichts expandiert, kann nichts ausfuehren und zaehlt nicht. Das senkt den Zaehler (abgedeckt) und den Nenner.
 Grenze (nur ueberlegt): Eine Anweisung, die mitten in einem mehrzeiligen Makroaufruf beginnt, koennte als inaktiv gelten.
 Status: Option ist noch nicht Standard. Noch nicht auf cJSON, tinyexpr, FreeRTOS gemessen.
+
+50. --active-lines wird Standard, abschaltbar mit --no-active-lines
+Was: covtool.py nimmt jetzt standardmaessig nur Anweisungen, die nach dem Praeprozessor noch Zeichen erzeugen (Entscheidung 49). Mit --no-active-lines werden alle Marker wie frueher gesetzt. --active-lines bleibt als wirkungslose Option erhalten, damit alte Befehle nicht abbrechen.
+Warum: Die Abdeckungszahl soll ohne Zusatzwissen aussagen, wie viel vom gebauten Code ein Test erreicht. In vier Projekten zeigte sich kein Schaden, und bei einem Fehler im Praeprozessor faellt das Tool auf das alte Verhalten zurueck (mit Warnung).
+Gemessen (statement-Modus, Anzahl Marker ohne und mit): heatshrink 432 zu 376 (-56), cJSON 1241 zu 1238 (-3), tinyexpr 408 zu 381 (-27, nur tinyexpr.c), FreeRTOS Minimal 188 zu 179 (-9: BlockQ.c 7, integer.c 2, nur mit -I fuer Demo/Common/include).
+Auf dem Board geprueft (abgedeckte Marker vorher und nachher): heatshrink 318 zu 311 (die 7 verlorenen abgedeckten sind sehr wahrscheinlich LOG-Anweisungen, die zu nichts expandieren, siehe 49), cJSON 973 zu 973 (unveraendert). tinyexpr und FreeRTOS nur gezaehlt, nicht auf dem Board geprueft.
+Praktische Folge (gemessen, mein Fehler beim Aufruf): Ohne -I fuer die Projektheader scheitert gcc -E, das Tool warnt und setzt alle Marker wie bisher (gezeigt an freertos_minimal ohne -I: 188 Marker, vier Warnungen). Die Warnung ist wichtig und darf nicht untergehen.
+Offen: Die Warnungen erscheinen nur auf dem Terminal, nicht im Bericht.
