@@ -46,11 +46,52 @@ TASK_MACRO = re.compile(
     rb"\b(portTASK_FUNCTION_PROTO|portTASK_FUNCTION)[ \t]*\([ \t]*(\w+)[ \t]*,[ \t]*(\w+)[ \t]*\)")
 
 
+# Makros, die wie eine Schleife benutzt werden (Option --loop-macro), z.B.
+# cJSON_ArrayForEach. Der Parser kennt Makros nicht. Darum wird NAME(...) in der
+# Kopie fuer den Parser durch while(x) ersetzt (gleiche Laenge, Zeilenumbrueche
+# bleiben erhalten).
+LOOP_MACROS = []
+
+
+def mask_loop_macros(src, names):
+    out = bytearray(src)
+    for name in names:
+        pat = re.compile(rb"\b" + re.escape(name.encode()) + rb"\s*\(")
+        for m in pat.finditer(src):
+            start = m.start()
+            line_start = src.rfind(b"\n", 0, start) + 1
+            if src[line_start:start].strip().startswith(b"#"):
+                continue          # #define-Zeile nicht anfassen
+            depth = 0
+            end = None
+            i = m.end() - 1
+            while i < len(src):
+                c = src[i:i + 1]
+                if c == b"(":
+                    depth += 1
+                elif c == b")":
+                    depth -= 1
+                    if depth == 0:
+                        end = i + 1
+                        break
+                i += 1
+            if end is None or end - start < 8:
+                continue
+            if b"\n" in src[start:start + 8]:
+                continue
+            for k in range(start, end):
+                if src[k:k + 1] != b"\n":
+                    out[k] = 32
+            out[start:start + 8] = b"while(x)"
+    return bytes(out)
+
+
 def mask_macros(src):
     def repl(m):
         new = b"void " + m.group(2) + b"(void *" + m.group(3) + b")"
         return new + b" " * (len(m.group(0)) - len(new))
-    return TASK_MACRO.sub(repl, src)
+    src = TASK_MACRO.sub(repl, src)
+    return mask_loop_macros(src, LOOP_MACROS)
 
 LOOP_TYPES = {"for_statement", "while_statement", "do_statement"}
 SIMPLE_TYPES = {"expression_statement", "return_statement", "break_statement",
@@ -290,10 +331,12 @@ def main():
                          "baremetal: Init am Anfang von main, Poll in der ersten "
                          "Endlosschleife. freertos: nur Init (Poll über den "
                          "Idle-Hook)")
+    ap.add_argument("--loop-macro", action="append", default=[], metavar="NAME",
+                    help="Makro, das wie eine Schleife benutzt wird, (z.B. cJSON_ArrayForEach)")
     ap.add_argument("--force", action="store_true",
                     help="Ausgabeordner überschreiben, falls er existiert")
     args = ap.parse_args()
-
+    LOOP_MACROS.extend(args.loop_macro)
     inp = Path(args.input).resolve()
     out = Path(args.out).resolve()
     if not inp.exists():

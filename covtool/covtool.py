@@ -76,6 +76,8 @@ def main():
     ap.add_argument("-D", dest="defines", action="append", default=[],
                     metavar="NAME[=WERT]",
                     help="Compiler-Definition, z.B. -D HEATSHRINK_DYNAMIC_ALLOC=0")
+    ap.add_argument("--loop-macro", action="append", default=[], metavar="NAME",
+                    help="Makro, das wie eine Schleife benutzt wird (z.B. cJSON_ArrayForEach)")
     ap.add_argument("--no-hooks", action="store_true",
                     help="cov_init()/cov_poll() nicht automatisch einfügen")
     ap.add_argument("--threshold", type=int, help="Schwelle in Prozent (60)")
@@ -131,6 +133,8 @@ def main():
                "--mode", args.mode, "--out", out, "--force"]
         for p in args.exclude + args.skip:
             cmd += ["--exclude", p]
+        for nm in args.loop_macro:
+            cmd += ["--loop-macro", nm]
         if not args.no_hooks:
             cmd += ["--hooks", "freertos" if rtos else "baremetal"]
         run(cmd, dry)
