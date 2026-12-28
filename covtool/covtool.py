@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""
+covtool: ein Befehl von fremdem C-Code bis zum Coverage-Report.
+
+Ablauf: instrument -> build -> flash -> report
+
+Beispiele:
+  python3 covtool.py examples/rtos_demo --platform stm32 --mode function \\
+      --rtos freertos --config-dir examples/rtos_demo/stm32
+  python3 covtool.py ~/testprojekte/tinyexpr --platform avr --mode statement \\
+      --skip smoke.c --skip "example*" --skip benchmark.c --skip repl.c \\
+      --no-hooks --extra examples/tinyexpr/board_main.c --max-ms 15000
+  python3 covtool.py examples/hooks --platform stm32 --dry-run
+"""
+import argparse
+import fnmatch
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parent
+
+PLATFORMS = {
+    "stm32": {"port": "/dev/ttyACM0", "baud": 115200,
+              "kernel": REPO / "m1-stm32" / "freertos_kernel"},
+    "avr": {"port": "/dev/ttyUSB0", "baud": 9600,
+            "kernel": REPO / "m5-rtos-avr" / "freertos_kernel"},
+}
+STEPS = ["instrument", "build", "flash", "report"]
+
+
+def run(cmd, dry, quiet=False):
+    """Führt einen Befehl aus. quiet: Ausgabe nur zeigen, wenn er scheitert."""
+    print("$ " + " ".join(shlex.quote(str(c)) for c in cmd))
+    if dry:
+        return
+    cmd = [str(c) for c in cmd]
+    if quiet:
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.stdout.write(r.stdout)
+            sys.stdout.write(r.stderr)
+            sys.exit(f"Fehler: Befehl endete mit Code {r.returncode}")
+    else:
+        r = subprocess.run(cmd)
+        if r.returncode != 0:
+            sys.exit(f"Fehler: Befehl endete mit Code {r.returncode}")
+
+
+def matches(rel, name, patterns):
+    return any(fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(name, p)
+               for p in patterns)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="covtool: instrumentieren, bauen, "
+                                 "flashen, Report")
+    ap.add_argument("project", help="C-Datei oder Projektordner")
+    ap.add_argument("--platform", choices=list(PLATFORMS), required=True)
+    ap.add_argument("--mode", choices=["function", "statement", "loop"],
+                    default="statement")
+    ap.add_argument("--rtos", choices=["none", "freertos"], default="none")
+    ap.add_argument("--config-dir", help="Ordner mit FreeRTOSConfig.h (bei --rtos)")
+    ap.add_argument("--kernel", help="FreeRTOS-Kernel-Ordner (Standard je Plattform)")
+    ap.add_argument("--cmsis", help="CMSIS-Ordner für STM32 (Standard: m1-stm32/cmsis)")
+    ap.add_argument("--exclude", action="append", default=[], metavar="MUSTER",
+                    help="Datei nicht instrumentieren, aber mitbauen")
+    ap.add_argument("--skip", action="append", default=[], metavar="MUSTER",
+                    help="Datei weder instrumentieren noch bauen")
+    ap.add_argument("--extra", action="append", default=[], metavar="DATEI",
+                    help="zusätzliche .c-Datei mitbauen (z.B. eigenes main)")
+    ap.add_argument("-I", dest="includes", action="append", default=[],
+                    metavar="ORDNER", help="zusätzlicher Include-Ordner")
+    ap.add_argument("--no-hooks", action="store_true",
+                    help="cov_init()/cov_poll() nicht automatisch einfügen")
+    ap.add_argument("--threshold", type=int, help="Schwelle in Prozent (60)")
+    ap.add_argument("--quiet-ms", type=int, help="Ruhe-Fenster in ms (60000)")
+    ap.add_argument("--max-ms", type=int, help="Notausstieg in ms (aus)")
+    ap.add_argument("--port", help="serieller Port (Standard je Plattform)")
+    ap.add_argument("--baud", type=int, help="Baudrate (Standard je Plattform)")
+    ap.add_argument("--steps", default=",".join(STEPS),
+                    help="Schritte, kommagetrennt (Standard: alle)")
+    ap.add_argument("--out", help="Ausgabeordner (Standard: build/<projekt>_<modus>)")
+    ap.add_argument("--all", action="store_true",
+                    help="im Report auch abgedeckte Marker auflisten")
+    ap.add_argument("--verbose", action="store_true",
+                    help="Compiler-Ausgabe immer zeigen")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="Befehle nur anzeigen, nichts ausführen")
+    args = ap.parse_args()
+
+    steps = [s.strip() for s in args.steps.split(",") if s.strip()]
+    for s in steps:
+        if s not in STEPS:
+            sys.exit(f"Fehler: unbekannter Schritt '{s}' (erlaubt: {', '.join(STEPS)})")
+    if args.rtos == "freertos" and not args.config_dir:
+        sys.exit("Fehler: bei --rtos freertos muss --config-dir angegeben werden "
+                 "(Ordner mit FreeRTOSConfig.h, configUSE_IDLE_HOOK=1)")
+
+    plat = PLATFORMS[args.platform]
+    project = Path(args.project).expanduser().resolve()
+    if not project.exists():
+        sys.exit(f"Fehler: {project} gibt es nicht")
+    name = project.stem if project.is_file() else project.name
+    out = Path(args.out).resolve() if args.out else ROOT / "build" / f"{name}_{args.mode}"
+    elf = out.parent / f"{out.name}_{args.platform}.elf"
+    port = args.port or plat["port"]
+    baud = args.baud or plat["baud"]
+    dry = args.dry_run
+    rtos = args.rtos == "freertos"
+
+    # Quelldateien: alle .c im Projekt außer --skip, Pfade zeigen in den Ausgabeordner
+    if project.is_file():
+        base, found = project.parent, [project]
+    else:
+        base, found = project, sorted(project.rglob("*.c"))
+    sources = []
+    for f in found:
+        rel = f.relative_to(base).as_posix()
+        if not matches(rel, f.name, args.skip):
+            sources.append(out / rel)
+
+    # 1. Instrumentieren
+    if "instrument" in steps:
+        cmd = [sys.executable, ROOT / "instrument" / "instrument.py", project,
+               "--mode", args.mode, "--out", out, "--force"]
+        for p in args.exclude + args.skip:
+            cmd += ["--exclude", p]
+        if not args.no_hooks:
+            cmd += ["--hooks", "freertos" if rtos else "baremetal"]
+        run(cmd, dry)
+
+    # 2. Bauen
+    if "build" in steps:
+        defs = []
+        if args.threshold is not None:
+            defs.append(f"-DCOV_THRESHOLD_PERCENT={args.threshold}")
+        if args.quiet_ms is not None:
+            defs.append(f"-DCOV_QUIET_MS={args.quiet_ms}UL")
+        if args.max_ms is not None:
+            defs.append(f"-DCOV_MAX_MS={args.max_ms}UL")
+        kernel = Path(args.kernel).expanduser().resolve() if args.kernel else plat["kernel"]
+        incs = [Path(i).expanduser().resolve() for i in args.includes]
+        extras = [Path(e).expanduser().resolve() for e in args.extra]
+        cov_src = [ROOT / "runtime" / "coverage.c",
+                   ROOT / "platform" / args.platform / "cov_platform.c"]
+        if rtos:
+            cov_src.append(ROOT / "runtime" / "cov_freertos.c")
+        config = [Path(args.config_dir).expanduser().resolve()] if rtos else []
+        quiet = not args.verbose
+
+        if args.platform == "stm32":
+            cm = Path(args.cmsis).expanduser().resolve() if args.cmsis \
+                else REPO / "m1-stm32" / "cmsis"
+            cmd = ["arm-none-eabi-gcc", "-mcpu=cortex-m4", "-mthumb",
+                   "-DSTM32F411xE", "-Os", "-g"]
+            if rtos:
+                cmd += ["-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"]
+            cmd += defs
+            for d in config + [out, ROOT / "runtime", cm / "include"] + incs:
+                cmd += ["-I", d]
+            if rtos:
+                cmd += ["-I", kernel / "include", "-I", kernel / "portable"]
+            cmd += ["-T", cm / "stm32f411re.ld", "-Wl,--gc-sections",
+                    "-nostartfiles", "--specs=nosys.specs", "-o", elf]
+            cmd += sources + extras + cov_src
+            if rtos:
+                cmd += [kernel / k for k in ("tasks.c", "list.c", "queue.c",
+                        "timers.c", "heap_1.c", "portable/port.c")]
+            startup = "startup_stm32f411xe_rtos.s" if rtos else "startup_stm32f411xe.s"
+            cmd += [cm / "system_stm32f4xx.c", cm / startup, "-lm"]
+            run(cmd, dry, quiet)
+            run(["arm-none-eabi-size", elf], dry)
+        else:
+            cmd = ["avr-gcc", "-mmcu=atmega2560", "-DF_CPU=16000000UL",
+                   "-Os", "-g", "-ffunction-sections", "-fdata-sections",
+                   "-Wl,--gc-sections"]
+            if rtos:
+                cmd.append("-DCOV_FREERTOS")
+            cmd += defs
+            for d in config + [out, ROOT / "runtime"] + incs:
+                cmd += ["-I", d]
+            if rtos:
+                cmd += ["-I", kernel / "include", "-I", kernel]
+            cmd += ["-o", elf]
+            cmd += sources + extras + cov_src
+            if rtos:
+                cmd += [kernel / k for k in ("tasks.c", "list.c", "queue.c",
+                        "heap_1.c", "port.c")]
+            cmd.append("-lm")
+            run(cmd, dry, quiet)
+            run(["avr-objcopy", "-O", "ihex", "-R", ".eeprom", elf,
+                 elf.with_suffix(".hex")], dry)
+            run(["avr-size", elf], dry)
+
+    # 3. Flashen
+    if "flash" in steps:
+        if args.platform == "stm32":
+            run(["openocd", "-f", "interface/stlink.cfg", "-f", "target/stm32f4x.cfg",
+                 "-c", f"program {elf} verify reset exit"], dry, quiet=True)
+        else:
+            run(["avrdude", "-p", "m2560", "-c", "wiring", "-P", port, "-b", "115200",
+                 "-D", "-U", f"flash:w:{elf.with_suffix('.hex')}:i"], dry, quiet=True)
+        if not dry:
+            print("Geflasht.")
+
+    # 4. Report
+    if "report" in steps:
+        cmd = [sys.executable, ROOT / "host" / "report.py",
+               "--map", out / "probe_map.csv", "--port", port, "--baud", baud]
+        if args.all:
+            cmd.append("--all")
+        run(cmd, dry)
+
+
+if __name__ == "__main__":
+    main()
