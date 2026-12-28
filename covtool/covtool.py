@@ -73,6 +73,9 @@ def main():
                     help="zusätzliche .c-Datei mitbauen (z.B. eigenes main)")
     ap.add_argument("-I", dest="includes", action="append", default=[],
                     metavar="ORDNER", help="zusätzlicher Include-Ordner")
+    ap.add_argument("-D", dest="defines", action="append", default=[],
+                    metavar="NAME[=WERT]",
+                    help="Compiler-Definition, z.B. -D HEATSHRINK_DYNAMIC_ALLOC=0")
     ap.add_argument("--no-hooks", action="store_true",
                     help="cov_init()/cov_poll() nicht automatisch einfügen")
     ap.add_argument("--threshold", type=int, help="Schwelle in Prozent (60)")
@@ -134,7 +137,7 @@ def main():
 
     # 2. Bauen
     if "build" in steps:
-        defs = []
+        defs = [f"-D{d}" for d in args.defines]
         if args.threshold is not None:
             defs.append(f"-DCOV_THRESHOLD_PERCENT={args.threshold}")
         if args.quiet_ms is not None:
