@@ -20,7 +20,7 @@
 #define COV_MAX_MS 0UL
 #endif
 
-#ifdef COV_DISABLED
+#if defined(COV_DISABLED)
 /* Messmodus: dieselben Quellen, aber ohne Marker (fuer den Vergleich
    des Zeit- und Speicheraufwands). Alle Aufrufe werden zu nichts. */
 #define cov_init()          ((void)0)
@@ -29,6 +29,22 @@
 #define cov_dump()          ((void)0)
 #define cov_is_covered(id)  (0)
 #define cov_count()         (0u)
+
+#elif defined(COV_FAST)
+/* Schneller Marker: 1 Byte pro Marker, ein einziger Schreibzugriff.
+   Kein Funktionsaufruf, keine Interrupt-Sperre. Kostet mehr RAM
+   (1 Byte statt 1 Bit pro Marker). cov_poll() zaehlt spaeter nach. */
+#ifndef COV_SCAN_MS
+#define COV_SCAN_MS 10UL
+#endif
+extern volatile uint8_t cov_flags[];
+#define cov_mark(id)        ((void)(cov_flags[(id)] = 1u))
+void cov_init(void);
+int  cov_poll(void);
+void cov_dump(void);
+int  cov_is_covered(unsigned int id);
+unsigned int cov_count(void);
+
 #else
 void cov_init(void);               /* einmal am Programmstart */
 void cov_mark(unsigned int id);    /* vom Parser eingefügt */
