@@ -1,4 +1,5 @@
 #include "coverage.h"
+#ifndef COV_DISABLED
 
 /* Interrupt-sicherer Zugriff auf die Bitmap */
 #if defined(__AVR__)
@@ -131,3 +132,4 @@ int cov_poll(void)
         cov_dump();
     return finished;
 }
+#endif

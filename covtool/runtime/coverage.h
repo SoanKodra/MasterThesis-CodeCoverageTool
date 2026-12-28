@@ -20,12 +20,23 @@
 #define COV_MAX_MS 0UL
 #endif
 
+#ifdef COV_DISABLED
+/* Messmodus: dieselben Quellen, aber ohne Marker (fuer den Vergleich
+   des Zeit- und Speicheraufwands). Alle Aufrufe werden zu nichts. */
+#define cov_init()          ((void)0)
+#define cov_mark(id)        ((void)(id))
+#define cov_poll()          (0)
+#define cov_dump()          ((void)0)
+#define cov_is_covered(id)  (0)
+#define cov_count()         (0u)
+#else
 void cov_init(void);               /* einmal am Programmstart */
 void cov_mark(unsigned int id);    /* vom Parser eingefügt */
 int  cov_poll(void);               /* regelmäßig aufrufen, 1 = beendet */
 void cov_dump(void);               /* sofort senden */
 int  cov_is_covered(unsigned int id);
 unsigned int cov_count(void);
+#endif
 
 /* Muss jede Plattform liefern */
 void     cov_platform_init(void);     /* Zeit und UART starten */
