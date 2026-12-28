@@ -23,6 +23,8 @@ Ergebnis im Ausgabeordner:
 """
 import argparse
 import fnmatch
+import os
+import subprocess
 import re
 import csv
 import shutil
@@ -276,6 +278,40 @@ def find_hooks(root, src, hooks):
     return edits, info
 
 
+# Zeilen, die nach dem Praeprozessor uebrig bleiben (Option --cpp).
+# CPP = [Compiler, Argumente ...]; leer = Funktion aus.
+CPP = []
+LINEMARK = re.compile(r'^# (\d+) "(.*?)"')
+
+
+def active_lines(path):
+    """Gibt (Menge der aktiven Originalzeilen, Fehlertext) zurueck.
+    Bei einem Fehler im Praeprozessor (None, Text)."""
+    try:
+        r = subprocess.run(CPP + ["-E", str(path)], capture_output=True,
+                           text=True, errors="replace", timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, str(e)
+    if r.returncode != 0:
+        msg = r.stderr.strip().splitlines()
+        return None, (msg[0] if msg else "Fehler im Praeprozessor")
+    target = os.path.realpath(str(path))
+    here = False
+    lineno = 0
+    active = set()
+    for ln in r.stdout.splitlines():
+        m = LINEMARK.match(ln)
+        if m:
+            lineno = int(m.group(1))
+            here = os.path.realpath(m.group(2)) == target
+            continue
+        if here:
+            if ln.strip():
+                active.add(lineno)
+            lineno += 1
+    return active, None
+
+
 def instrument_file(path, root, mode, next_id, rows, hooks="none"):
     orig = path.read_bytes()
     src = mask_macros(orig)   # gleich lange Kopie fuer den Parser
@@ -287,6 +323,17 @@ def instrument_file(path, root, mode, next_id, rows, hooks="none"):
         print(f"  Warnung: {path.name}: Parse-Fehler in {len(lines)} Stelle(n), "
               f"Zeilen {shown}{more}. Dort wird nichts instrumentiert.")
     probes, skipped = collect_probes(tree.root_node, src, mode)
+    if CPP:
+        act, err = active_lines(path)
+        if act is None:
+            print(f"  Warnung: {path.name}: Praeprozessor-Lauf fehlgeschlagen "
+                  f"({err}). Alle Zeilen werden wie bisher behandelt.")
+        else:
+            kept = [p for p in probes if p["line"] in act]
+            if len(kept) != len(probes):
+                print(f"  Info: {path.name}: {len(probes) - len(kept)} Marker in "
+                      f"vom Praeprozessor abgeschalteten Zeilen weggelassen")
+            probes = kept
     probes.sort(key=lambda p: p["pos"])
 
     rel = path.relative_to(root).as_posix()
@@ -333,10 +380,17 @@ def main():
                          "Idle-Hook)")
     ap.add_argument("--loop-macro", action="append", default=[], metavar="NAME",
                     help="Makro, das wie eine Schleife benutzt wird, (z.B. cJSON_ArrayForEach)")
+    ap.add_argument("--cpp", metavar="COMPILER",
+                    help="Compiler fuer gcc -E: Marker in abgeschalteten "
+                         "Zeilen (#if) werden weggelassen")
+    ap.add_argument("--cpp-arg", action="append", default=[], metavar="ARG",
+                    help="Option fuer den Praeprozessor, als --cpp-arg=-DNAME")
     ap.add_argument("--force", action="store_true",
                     help="Ausgabeordner überschreiben, falls er existiert")
     args = ap.parse_args()
     LOOP_MACROS.extend(args.loop_macro)
+    if args.cpp:
+        CPP.extend([args.cpp] + args.cpp_arg)
     inp = Path(args.input).resolve()
     out = Path(args.out).resolve()
     if not inp.exists():

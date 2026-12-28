@@ -78,6 +78,8 @@ def main():
                     help="Compiler-Definition, z.B. -D HEATSHRINK_DYNAMIC_ALLOC=0")
     ap.add_argument("--loop-macro", action="append", default=[], metavar="NAME",
                     help="Makro, das wie eine Schleife benutzt wird (z.B. cJSON_ArrayForEach)")
+    ap.add_argument("--active-lines", action="store_true",
+                    help="Marker in vom Praeprozessor abgeschaltetem Code (#if) weglassen (gcc -E)")
     ap.add_argument("--no-hooks", action="store_true",
                     help="cov_init()/cov_poll() nicht automatisch einfügen")
     ap.add_argument("--threshold", type=int, help="Schwelle in Prozent (60)")
@@ -135,6 +137,33 @@ def main():
             cmd += ["--exclude", p]
         for nm in args.loop_macro:
             cmd += ["--loop-macro", nm]
+        if args.active_lines:
+            if args.platform == "stm32":
+                cc = "arm-none-eabi-gcc"
+                flags = ["-mcpu=cortex-m4", "-mthumb", "-DSTM32F411xE"]
+                if rtos:
+                    flags += ["-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"]
+            else:
+                cc = "avr-gcc"
+                flags = ["-mmcu=atmega2560", "-DF_CPU=16000000UL"]
+                if rtos:
+                    flags.append("-DCOV_FREERTOS")
+            flags += [f"-D{d}" for d in args.defines]
+            incl = [base] + [Path(i).expanduser().resolve() for i in args.includes]
+            if args.config_dir:
+                incl.append(Path(args.config_dir).expanduser().resolve())
+            if rtos:
+                kern = Path(args.kernel).expanduser().resolve() if args.kernel \
+                    else plat["kernel"]
+                incl.append(kern / "include")
+                incl.append(kern / "portable" if args.platform == "stm32" else kern)
+            if args.platform == "stm32":
+                cm = Path(args.cmsis).expanduser().resolve() if args.cmsis \
+                    else REPO / "m1-stm32" / "cmsis"
+                incl.append(cm / "include")
+            cmd += ["--cpp", cc]
+            cmd += [f"--cpp-arg={x}" for x in flags]
+            cmd += [f"--cpp-arg=-I{d}" for d in incl]
         if not args.no_hooks:
             cmd += ["--hooks", "freertos" if rtos else "baremetal"]
         run(cmd, dry)
