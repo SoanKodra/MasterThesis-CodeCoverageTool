@@ -53,6 +53,23 @@ def read_dump_lines(lines):
     return None
 
 
+def zeige_fortschritt(zeile):
+    """Zeigt die Fortschrittszeile des Boards: # progress=120/226 t=30000"""
+    try:
+        teil = zeile.strip()[len("# progress="):]
+        zahlen, t = teil.split(" t=")
+        c, n = zahlen.split("/")
+        c, n, t = int(c), int(n), int(t)
+    except ValueError:
+        return
+    prozent = 100.0 * c / n if n else 0.0
+    msg = f"Fortschritt: {c} von {n} Markern ({prozent:.1f} %), {t / 1000:.0f} s"
+    if sys.stderr.isatty():
+        print("\r" + msg + "   ", end="", file=sys.stderr, flush=True)
+    else:
+        print(msg, file=sys.stderr, flush=True)
+
+
 def serial_lines(port, baud, timeout):
     import serial
     with serial.Serial(port, baud, timeout=1) as ser:
@@ -65,7 +82,12 @@ def serial_lines(port, baud, timeout):
                 waited += 1
                 continue
             waited = 0
-            yield raw.decode("ascii", errors="replace")
+            text = raw.decode("ascii", errors="replace")
+            if text.startswith("# progress="):
+                zeige_fortschritt(text)
+            elif text.strip() == START and sys.stderr.isatty():
+                print(file=sys.stderr)
+            yield text
 
 
 def main():

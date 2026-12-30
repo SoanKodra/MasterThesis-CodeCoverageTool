@@ -129,6 +129,11 @@ void cov_dump(void)
     put_str("=== coverage dump end ===\r\n");
 }
 
+/* Fortschrittszeile alle COV_PROGRESS_MS ms, 0 = aus */
+#ifndef COV_PROGRESS_MS
+#define COV_PROGRESS_MS 15000UL
+#endif
+
 int cov_poll(void)
 {
     uint32_t now;
@@ -168,8 +173,25 @@ int cov_poll(void)
     if ((uint32_t)(now - start_ms) >= COV_MAX_MS)
         finished = 1;
 #endif
-    if (finished)
+    if (finished) {
         cov_dump();
+    }
+#if COV_PROGRESS_MS > 0
+    else {
+        static uint32_t progress_n;
+        uint32_t el = now - start_ms;
+        if (el >= (progress_n + 1UL) * COV_PROGRESS_MS) {
+            progress_n = el / COV_PROGRESS_MS;
+            put_str("# progress=");
+            put_uint(cnt);
+            put_str("/");
+            put_uint((unsigned int)COV_NUM_PROBES);
+            put_str(" t=");
+            put_u32(el);
+            put_str("\r\n");
+        }
+    }
+#endif
     return finished;
 }
 #endif
