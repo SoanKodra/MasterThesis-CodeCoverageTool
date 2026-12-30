@@ -149,6 +149,11 @@ def error_lines(root):
     return sorted(set(lines))
 
 
+KINDS = None   # None = alle Arten, sonst Menge der erlaubten Arten
+ALL_KINDS = ["if", "switch", "for", "while", "do", "return", "jump",
+             "decl", "call", "assign", "expr"]
+
+
 def statement_kind(node):
     """Art einer Anweisung fuer den Bericht: if, switch, for, while, do,
     return, jump, decl, call, assign, expr."""
@@ -221,6 +226,9 @@ def collect_probes(root, src, mode):
                 wrap = (not ok) and is_unbraced_body(node)
             if own_call:
                 ok = wrap = False
+            kind_ok = KINDS is None or statement_kind(node) in KINDS
+            if not kind_ok:
+                ok = wrap = False
             if ok:
                 probes.append({"pos": node.start_byte, "line": line,
                                "func": func, "kind": statement_kind(node),
@@ -231,7 +239,7 @@ def collect_probes(root, src, mode):
                                "func": func, "kind": statement_kind(node),
                                "inserts": [(node.start_byte, "{ cov_mark(@ID@); "),
                                            (node.end_byte, " }")]})
-            elif t in SIMPLE_TYPES and ptype in UNBRACED_PARENTS:
+            elif kind_ok and t in SIMPLE_TYPES and ptype in UNBRACED_PARENTS:
                 skipped += 1
 
         for child in node.children:
@@ -410,10 +418,20 @@ def main():
                          "Zeilen (#if) werden weggelassen")
     ap.add_argument("--cpp-arg", action="append", default=[], metavar="ARG",
                     help="Option fuer den Praeprozessor, als --cpp-arg=-DNAME")
+    ap.add_argument("--kinds", metavar="ARTEN",
+                    help="nur diese Anweisungsarten markieren, mit Komma "
+                         "getrennt: " + ",".join(ALL_KINDS))
     ap.add_argument("--force", action="store_true",
                     help="Ausgabeordner überschreiben, falls er existiert")
     args = ap.parse_args()
     LOOP_MACROS.extend(args.loop_macro)
+    if args.kinds:
+        global KINDS
+        KINDS = set(k.strip() for k in args.kinds.split(",") if k.strip())
+        falsch = KINDS - set(ALL_KINDS)
+        if falsch:
+            ap.error("unbekannte Art: " + ",".join(sorted(falsch))
+                     + " (erlaubt: " + ",".join(ALL_KINDS) + ")")
     if args.cpp:
         CPP.extend([args.cpp] + args.cpp_arg)
     inp = Path(args.input).resolve()

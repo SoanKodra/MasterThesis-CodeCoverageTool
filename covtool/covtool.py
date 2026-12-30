@@ -123,6 +123,9 @@ def main():
     ap.add_argument("-D", dest="defines", action="append", default=[],
                     metavar="NAME[=WERT]",
                     help="Compiler-Definition, z.B. -D HEATSHRINK_DYNAMIC_ALLOC=0")
+    ap.add_argument("--kinds", metavar="ARTEN",
+                    help="nur diese Anweisungsarten markieren (Komma getrennt): "
+                         "if,switch,for,while,do,return,jump,decl,call,assign,expr")
     ap.add_argument("--loop-macro", action="append", default=[], metavar="NAME",
                     help="Makro, das wie eine Schleife benutzt wird (z.B. cJSON_ArrayForEach)")
     ap.add_argument("--no-active-lines", action="store_true",
@@ -206,6 +209,8 @@ def main():
             cmd += ["--exclude", p]
         for nm in args.loop_macro:
             cmd += ["--loop-macro", nm]
+        if args.kinds:
+            cmd += ["--kinds", args.kinds]
         if not args.no_active_lines:
             if args.platform == "stm32":
                 cc = "arm-none-eabi-gcc"

@@ -323,3 +323,9 @@ Grenze (gemessen bei cJSON mit test.c): Erreicht ein Programm die Schwelle nie (
    - Alternative: lwrb auf dem AVR weglassen. Verworfen, weil die Lücke klein ist und das Ergebnis für die Portierbarkeit (RQ4) etwas zeigt: Das Tool selbst ist portabel, aber ein Projekt kann Funktionen der Zielplattform voraussetzen.
    - Gemessen: STM32 und AVR gleich, 226/261 Marker (86,6 %). lwrb.c 194/226, lwrb_ex.c 32/35. Dump nach 3,19 s (STM32) und 3,77 s (AVR). Pro Art: return 26/47 (55,3 %) und jump 0/1 sind die Lücken, alles andere über 90 %.
    - Gemessen: ja.
+
+56. Auswahl der Anweisungsarten mit `--kinds`
+   - Was: `--kinds if,return,...` markiert nur die gewählten Arten (if, switch, for, while, do, return, jump, decl, call, assign, expr). Ohne die Option werden alle markiert. Im Rezept als `"kinds": "if,return"`. Unbekannte Arten werden mit einer Meldung abgelehnt.
+   - Warum: Jeder Marker kostet Flash, RAM und Laufzeit. Wer nur Entscheidungen und Rückgaben prüfen will, braucht nicht alle Marker. Die Art steht schon in `probe_map.csv`, die Auswahl ist deshalb nur ein Filter beim Einfügen.
+   - Alternative: Alles markieren und im Bericht filtern. Das spart aber keinen Speicher und keine Zeit auf dem Board.
+   - Gemessen: tinyexpr 408 Marker, mit `if,return` 220. lwrb auf STM32: 102 statt 261 Marker, if 51/55 und return 26/47 sind identisch zum Lauf mit allen Arten. Die Auswahl verändert die Messung der anderen Arten nicht.
