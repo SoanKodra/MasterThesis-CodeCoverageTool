@@ -149,6 +149,28 @@ def error_lines(root):
     return sorted(set(lines))
 
 
+def statement_kind(node):
+    """Art einer Anweisung fuer den Bericht: if, switch, for, while, do,
+    return, jump, decl, call, assign, expr."""
+    t = node.type
+    simple = {"if_statement": "if", "switch_statement": "switch",
+              "for_statement": "for", "while_statement": "while",
+              "do_statement": "do", "return_statement": "return",
+              "break_statement": "jump", "continue_statement": "jump",
+              "goto_statement": "jump", "declaration": "decl"}
+    if t in simple:
+        return simple[t]
+    if t == "expression_statement":
+        for c in node.children:
+            if c.is_named:
+                if c.type == "call_expression":
+                    return "call"
+                if c.type in ("assignment_expression", "update_expression"):
+                    return "assign"
+                break
+    return "expr"
+
+
 def collect_probes(root, src, mode):
     """Gibt (probes, skipped) zurück. Jeder Probe hat pos, line, func, kind
     und inserts = Liste aus (Byte-Position, Text mit Platzhalter @ID@)."""
@@ -201,12 +223,12 @@ def collect_probes(root, src, mode):
                 ok = wrap = False
             if ok:
                 probes.append({"pos": node.start_byte, "line": line,
-                               "func": func, "kind": "statement",
+                               "func": func, "kind": statement_kind(node),
                                "inserts": [(node.start_byte, "cov_mark(@ID@); ")]})
             elif wrap:
                 # Anweisung ohne Klammern: Klammern ergänzen
                 probes.append({"pos": node.start_byte, "line": line,
-                               "func": func, "kind": "statement",
+                               "func": func, "kind": statement_kind(node),
                                "inserts": [(node.start_byte, "{ cov_mark(@ID@); "),
                                            (node.end_byte, " }")]})
             elif t in SIMPLE_TYPES and ptype in UNBRACED_PARENTS:
@@ -336,6 +358,7 @@ def instrument_file(path, root, mode, next_id, rows, hooks="none"):
             probes = kept
     probes.sort(key=lambda p: p["pos"])
 
+    src_lines = orig.decode("utf-8", errors="replace").splitlines()
     rel = path.relative_to(root).as_posix()
     edits = []
     seq = 0
@@ -349,7 +372,9 @@ def instrument_file(path, root, mode, next_id, rows, hooks="none"):
     for p in probes:
         pid = next_id
         next_id += 1
-        rows.append([pid, rel, p["line"], p["func"], p["kind"]])
+        ln = p["line"]
+        txt = " ".join(src_lines[ln - 1].split())[:70] if 0 < ln <= len(src_lines) else ""
+        rows.append([pid, rel, ln, p["func"], p["kind"], txt])
         for pos, txt in p["inserts"]:
             edits.append((pos, seq, txt.replace("@ID@", str(pid))))
             seq += 1
@@ -451,7 +476,7 @@ def main():
 
     with open(out / "probe_map.csv", "w", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(["id", "file", "line", "function", "kind"])
+        w.writerow(["id", "file", "line", "function", "kind", "text"])
         w.writerows(rows)
 
     (out / "cov_config.h").write_text(

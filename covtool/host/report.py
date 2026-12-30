@@ -6,14 +6,20 @@ Vom Board lesen:
   python3 host/report.py --map build/demo_statement/probe_map.csv --port /dev/ttyACM0 --baud 115200
 Aus einer Textdatei lesen (zum Testen ohne Board):
   python3 host/report.py --map build/demo_statement/probe_map.csv --file dump.txt
+Nur nicht abgedeckte Marker zeigen: --uncovered
 """
 import argparse
 import csv
+import os
 import sys
 from collections import defaultdict
 
 START = "=== coverage dump start ==="
 END = "=== coverage dump end ==="
+
+GREEN = "\033[32m"
+RED = "\033[31m"
+RESET = "\033[0m"
 
 
 def read_map(path):
@@ -22,7 +28,8 @@ def read_map(path):
         for row in csv.DictReader(fh):
             probes[int(row["id"])] = {
                 "file": row["file"], "line": int(row["line"]),
-                "function": row["function"], "kind": row["kind"]}
+                "function": row["function"], "kind": row["kind"],
+                "text": row.get("text", "")}
     return probes
 
 
@@ -44,6 +51,7 @@ def read_dump_lines(lines):
         elif inside and line.isdigit():
             ids.add(int(line))
     return None
+
 
 def serial_lines(port, baud, timeout):
     import serial
@@ -68,8 +76,9 @@ def main():
     ap.add_argument("--file", help="Dump aus Textdatei statt vom Board")
     ap.add_argument("--timeout", type=int, default=120,
                     help="Sekunden ohne Daten, bis abgebrochen wird")
-    ap.add_argument("--all", action="store_true",
-                    help="auch abgedeckte Marker einzeln auflisten")
+    ap.add_argument("--uncovered", action="store_true",
+                    help="nur nicht abgedeckte Marker auflisten")
+    ap.add_argument("--all", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
 
     if bool(args.port) == bool(args.file):
@@ -85,6 +94,11 @@ def main():
         sys.exit("Fehler: kein vollständiger Dump empfangen")
     ids, time_ms = result
 
+    color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+
+    def paint(text, code):
+        return f"{code}{text}{RESET}" if color else text
+
     unknown = sorted(i for i in ids if i not in probes)
     covered = {i for i in ids if i in probes}
     total = len(probes)
@@ -97,28 +111,42 @@ def main():
         print(f"Warnung: {len(unknown)} unbekannte IDs im Dump: {unknown[:10]}")
 
     per_file = defaultdict(lambda: [0, 0])
+    per_kind = defaultdict(lambda: [0, 0])
     for pid, p in probes.items():
         per_file[p["file"]][1] += 1
+        per_kind[p["kind"]][1] += 1
         if pid in covered:
             per_file[p["file"]][0] += 1
+            per_kind[p["kind"]][0] += 1
     print("\nPro Datei:")
     for f in sorted(per_file):
         c, t = per_file[f]
         print(f"  {f}: {c}/{t} ({100.0 * c / t:.1f}%)")
+    print("\nPro Art:")
+    for k in sorted(per_kind):
+        c, t = per_kind[k]
+        print(f"  {k}: {c}/{t} ({100.0 * c / t:.1f}%)")
 
-    print("\nNicht abgedeckt:")
-    missing = [i for i in sorted(probes) if i not in covered]
-    if not missing:
-        print("  (keine)")
-    for i in missing:
+    print("\nNicht abgedeckt:" if args.uncovered else "\nMarker:")
+    print(f"    {'Status':<11}  {'id':>4}  {'Zeile':>5}  {'Art':<6} Code")
+    shown = 0
+    last = None
+    for i in sorted(probes):
+        if args.uncovered and i in covered:
+            continue
         p = probes[i]
-        print(f"  id={i}  {p['file']}:{p['line']}  ({p['function']}, {p['kind']})")
-
-    if args.all:
-        print("\nAbgedeckt:")
-        for i in sorted(covered):
-            p = probes[i]
-            print(f"  id={i}  {p['file']}:{p['line']}  ({p['function']}, {p['kind']})")
+        head = (p["file"], p["function"])
+        if head != last:
+            print(f"\n  {p['file']}  {p['function']}()")
+            last = head
+        if i in covered:
+            status = paint("COVERED    ", GREEN)
+        else:
+            status = paint("NOT COVERED", RED)
+        print(f"    {status}  {i:>4}  {p['line']:>5}  {p['kind']:<6} {p['text'][:60]}")
+        shown += 1
+    if shown == 0:
+        print("  (keine)")
 
 
 if __name__ == "__main__":
