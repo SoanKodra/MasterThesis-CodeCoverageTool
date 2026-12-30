@@ -329,3 +329,10 @@ Grenze (gemessen bei cJSON mit test.c): Erreicht ein Programm die Schwelle nie (
    - Warum: Jeder Marker kostet Flash, RAM und Laufzeit. Wer nur Entscheidungen und Rückgaben prüfen will, braucht nicht alle Marker. Die Art steht schon in `probe_map.csv`, die Auswahl ist deshalb nur ein Filter beim Einfügen.
    - Alternative: Alles markieren und im Bericht filtern. Das spart aber keinen Speicher und keine Zeit auf dem Board.
    - Gemessen: tinyexpr 408 Marker, mit `if,return` 220. lwrb auf STM32: 102 statt 261 Marker, if 51/55 und return 26/47 sind identisch zum Lauf mit allen Arten. Die Auswahl verändert die Messung der anderen Arten nicht.
+
+57. Notausstieg `--max-ms` standardmäßig an, Wartezeit des Hosts daran gekoppelt
+   - Was: `--max-ms` hat jetzt den Standard 300000 (5 Minuten), vorher war er aus. `0` schaltet ihn wieder aus. Der Host wartet `max-ms` plus 30 s auf den Dump (bei `0` bis zu 3600 s), vorher fest 120 s.
+   - Warum: Die Regel "60 % gefunden, dann Timer" startet den Timer nie, wenn die Schwelle nie erreicht wird. Gemessen an cJSON mit `test.c` (26,2 %): Es kam nur wegen des Notausstiegs ein Dump, nach 100,00 s. Ohne Notausstieg hängt ein unbekanntes Projekt ohne Ergebnis. Die Kopplung ist nötig, weil der Host sonst vor dem Board aufgibt.
+   - Alternative: Notausstieg aus lassen (Standard 0). Verworfen, weil ein Nutzer, der ein fremdes Projekt über `init` laufen lässt, den Fehlerfall nicht kennt. Kürzerer Standard (100 s): zu knapp für größere Projekte.
+   - Preis: Ein Programm, das länger als 5 Minuten läuft, wird abgeschnitten und der Bericht zeigt den Stand bis dahin. Mit `--max-ms` höher oder `0` lässt sich das ändern.
+   - Gemessen: Die Wartezeit des Hosts (130 s bei 100000, 3600 s bei 0) per `--dry-run` geprüft. Ein Lauf mit dem neuen Standardwert auf dem Board ist nicht gemessen. Der Notausstieg selbst ist an cJSON gemessen (100,00 s).

@@ -136,7 +136,8 @@ def main():
                     help="cov_init()/cov_poll() nicht automatisch einfügen")
     ap.add_argument("--threshold", type=int, help="Schwelle in Prozent (60)")
     ap.add_argument("--quiet-ms", type=int, help="Ruhe-Fenster in ms (60000)")
-    ap.add_argument("--max-ms", type=int, help="Notausstieg in ms (aus)")
+    ap.add_argument("--max-ms", type=int, default=300000,
+                    help="Notausstieg in ms, 0 = aus (Standard 300000)")
     ap.add_argument("--port", help="serieller Port (Standard je Plattform)")
     ap.add_argument("--baud", type=int, help="Baudrate (Standard je Plattform)")
     ap.add_argument("--steps", default=",".join(STEPS),
@@ -322,6 +323,9 @@ def main():
                "--map", out / "probe_map.csv", "--port", port, "--baud", baud]
         if args.all:
             cmd.append("--all")
+        # Der Host wartet laenger als das Board: max-ms plus 30 s
+        warte = args.max_ms // 1000 + 30 if args.max_ms else 3600
+        cmd += ["--timeout", str(warte)]
         run(cmd, dry)
 
 
