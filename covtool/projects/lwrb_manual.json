@@ -1,0 +1,23 @@
+{
+  "_comment": "lwrb: von 'covtool init' erzeugt (Treiber-Vorlage). Pruefen und anpassen.",
+  "_quelle": "https://github.com/MaJerle/lwrb.git",
+  "_hinweise": [
+    "Der Treiber muss die Funktionen des Projekts aufrufen (examples/lwrb/driver.c ausfuellen)."
+  ],
+  "project": "/home/soani/testprojekte/lwrb",
+  "skip": [
+    "docs/*",
+    "lwrb/test/*",
+    "tests/*"
+  ],
+  "include": [
+    "/home/soani/testprojekte/lwrb/lwrb/src/include",
+    "/home/soani/testprojekte/lwrb/lwrb/src/include/lwrb"
+  ],
+  "extra": [
+    "../examples/lwrb/driver.c"
+  ],
+  "threshold": 0,
+  "quiet_ms": 3000,
+  "max_ms": 100000
+}

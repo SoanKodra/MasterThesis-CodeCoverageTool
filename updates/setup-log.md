@@ -309,3 +309,17 @@ Was: Der Dump wird gesendet, wenn die Abdeckung die Schwelle erreicht hat (Stand
 Warum kein Interrupt: Ein Interrupt kann verzoegert oder blockiert werden (zum Beispiel waehrend anderer Interrupts oder kritischer Abschnitte). Polling im normalen Programmablauf haengt davon nicht ab. Der Host-Befehl ueber einen Empfangs-Interrupt (Meilenstein M4 im Proposal) wird deshalb nicht benutzt. Ob damit auch Timer-Interrupts gemeint waren, ist noch zu klaeren.
 Gemessen: Die Standardwerte gelten. In den Versuchen wurden kuerzere Fenster benutzt (3 bis 5 s), um nicht jedes Mal eine Minute zu warten. Deshalb stehen in vielen Messungen Boardzeiten von 3 bis 8 s.
 Grenze (gemessen bei cJSON mit test.c): Erreicht ein Programm die Schwelle nie (26 % < 60 %), startet der Timer nie, und es kommt kein Dump, ausser --max-ms ist gesetzt (Standard aus). Im Versuch kam der Dump erst durch den Notausstieg nach genau 100,00 s. Mit --threshold 0 --quiet-ms 3000 kam er nach 3,15 s bei gleicher Abdeckung. Offen: Standardwert fuer --max-ms.
+
+54. `init URL`: ein beliebiges GitHub-Projekt ins Tool geben
+   - Was: `python3 covtool.py init URL` klont das Projekt, sortiert die .c-Dateien (Bibliothek, Tests, eigene main), sucht die Include-Ordner (auch aus `#include "a/b.h"`), prüft jede Datei mit `-fsyntax-only` für STM32 und AVR und schreibt ein Rezept `projects/<name>.json`. Wenn das Projekt einen eigenen Test mit main hat, der für STM32 übersetzt, wird dieser als Treiber benutzt (main wird mit `-D main=<name>_test_main` umbenannt, ein Rahmen ruft sie auf). Sonst entsteht ein leeres Treiber-Gerüst (`<name>_manual.json`).
+   - Warum: Das Tool soll nicht nur für Projekte laufen, die von Hand eingerichtet wurden. Der Nutzer soll ein Projekt suchen und eingeben können.
+   - Alternative: Alles von Hand konfigurieren (so wurden heatshrink und cJSON eingerichtet, mehrere Stunden pro Projekt).
+   - Grenzen (gemessen an lwrb): Die Prüfung testet nur das Übersetzen, nicht das Verhalten. Schalter wie `LWRB_DEV` kann `init` nicht erraten, die ganze Datei `lwrb_ex.c` stand hinter `#if` und hatte 0 Marker. `init` meldet das, der Nutzer setzt `-D LWRB_DEV` selbst. Ohne eigene Tests mit main bleibt ein Treiber von Hand nötig (leerer Treiber: 0/226).
+   - Gemessen: ja, an lwrb.
+
+55. lwrb mit den eigenen Tests, STM32 und AVR
+   - Was: Rezept von `init`, Aufruf mit `-D LWRB_DEV`. Auf dem AVR zusätzlich `examples/lwrb/avr_atomic.c`.
+   - Warum die Datei: lwrb nutzt 32-Bit-Atomics (`__atomic_load_4`, `__atomic_store_4`). Der 8-Bit-AVR hat sie nicht, avr-gcc liefert keine Bibliothek dafür. Auf einem Single-Core-AVR reicht es, Interrupts während des Zugriffs zu sperren.
+   - Alternative: lwrb auf dem AVR weglassen. Verworfen, weil die Lücke klein ist und das Ergebnis für die Portierbarkeit (RQ4) etwas zeigt: Das Tool selbst ist portabel, aber ein Projekt kann Funktionen der Zielplattform voraussetzen.
+   - Gemessen: STM32 und AVR gleich, 226/261 Marker (86,6 %). lwrb.c 194/226, lwrb_ex.c 32/35. Dump nach 3,19 s (STM32) und 3,77 s (AVR). Pro Art: return 26/47 (55,3 %) und jump 0/1 sind die Lücken, alles andere über 90 %.
+   - Gemessen: ja.

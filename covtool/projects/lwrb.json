@@ -1,0 +1,30 @@
+{
+  "_comment": "lwrb: von 'covtool init' erzeugt (eigene Tests als Treiber).",
+  "_quelle": "https://github.com/MaJerle/lwrb.git",
+  "_hinweise": [
+    "Eigene Tests als Treiber: tests/test_main.c (Ordner tests, 2 Dateien, werden gebaut aber nicht instrumentiert)."
+  ],
+  "project": "/home/soani/testprojekte/lwrb",
+  "exclude": [
+    "tests/test_basic/test_basic.c",
+    "tests/test_main.c"
+  ],
+  "skip": [
+    "docs/*",
+    "lwrb/test/*"
+  ],
+  "include": [
+    "/home/soani/testprojekte/lwrb/lwrb/src/include",
+    "/home/soani/testprojekte/lwrb/lwrb/src/include/lwrb",
+    "/home/soani/testprojekte/lwrb/tests"
+  ],
+  "extra": [
+    "../examples/lwrb/test_driver.c"
+  ],
+  "define": [
+    "main=lwrb_test_main"
+  ],
+  "threshold": 0,
+  "quiet_ms": 3000,
+  "max_ms": 100000
+}

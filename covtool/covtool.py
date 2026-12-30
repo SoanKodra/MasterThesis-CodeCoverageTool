@@ -98,6 +98,9 @@ def load_config(path, ap):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "init":
+        from covinit import init_main
+        sys.exit(init_main(sys.argv[2:]))
     ap = argparse.ArgumentParser(description="covtool: instrumentieren, bauen, "
                                  "flashen, Report")
     ap.add_argument("project", nargs="?",
