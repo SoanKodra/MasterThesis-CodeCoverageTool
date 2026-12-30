@@ -248,6 +248,17 @@ def main():
         if not args.no_hooks:
             cmd += ["--hooks", "freertos" if rtos else "baremetal"]
         run(cmd, dry)
+        if not dry:
+            with open(out / "probe_map.csv", encoding="utf-8") as fh:
+                n_marker = sum(1 for _ in fh) - 1
+            if n_marker <= 0:
+                sys.exit(
+                    "Fehler: Es gibt keinen einzigen Marker, also nichts zu messen. "
+                    "Moegliche Gruende: alle Dateien stehen in skip oder exclude, "
+                    "keine Datei ist uebersetzbar (Warnungen oben, fehlende Header "
+                    "mit -I angeben), oder alles liegt in vom Praeprozessor "
+                    "abgeschalteten Zeilen (Schalter mit -D setzen). "
+                    "Es wird nicht gebaut und nicht geflasht.")
 
     # 2. Bauen
     if "build" in steps:
