@@ -1,0 +1,25 @@
+{
+  "_comment": "tiny-AES-c: von 'covtool init' erzeugt (eigene Tests als Treiber).",
+  "_quelle": "https://github.com/kokke/tiny-AES-c",
+  "_hinweise": [
+    "Eigene Tests als Treiber: test.c (Ordner ., 1 Dateien, werden gebaut aber nicht instrumentiert)."
+  ],
+  "project": "/home/soani/testprojekte/tiny-AES-c",
+  "exclude": [
+    "test.c"
+  ],
+  "skip": [],
+  "include": [
+    "/home/soani/testprojekte/tiny-AES-c",
+    "/home/soani/testprojekte/tiny-AES-c"
+  ],
+  "extra": [
+    "../examples/tiny-AES-c/test_driver.c"
+  ],
+  "define": [
+    "main=tiny_AES_c_test_main"
+  ],
+  "threshold": 0,
+  "quiet_ms": 3000,
+  "max_ms": 100000
+}
