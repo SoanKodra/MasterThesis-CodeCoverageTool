@@ -64,6 +64,7 @@ int _write(int fd, char *buf, int len)
 
 STDOUT_SETUP = r'''#ifdef __AVR__
     stdout = &uartout;
+    stderr = &uartout;
 #else
     setvbuf(stdout, NULL, _IONBF, 0);
 #endif
@@ -114,6 +115,19 @@ TEST_DRIVER = r'''/* Rahmen fuer die eigenen Tests von @NAME@ (von "covtool init
 #include "coverage.h"
 
 int @IDENT@_test_main(@PARAMS@);
+
+/* Tests, die sich mit exit() beenden (zum Beispiel nach einem fehlgeschlagenen
+   CHECK), sollen trotzdem einen Bericht liefern. Diese exit() ersetzt die der
+   Bibliothek: Sie meldet den Code und wartet auf das Ende der Messung. */
+#include <stdlib.h>
+void exit(int code)
+{
+    printf("# exit(%d)\r\n", code);
+    fflush(stdout);
+    for (;;) {
+        cov_poll();
+    }
+}
 
 @UART@
 int main(void)
@@ -291,7 +305,7 @@ def syntax_check(root, files, incs, plats=None, rtos=False):
     return result
 
 
-def pick_test_driver(root, test_mains, hdirs):
+def pick_test_driver(root, test_mains, hdirs, rtos=False):
     """Waehlt einen Test mit main, der samt den Dateien seines Ordners fuer den
     STM32 uebersetzbar ist. Gibt (Ergebnis oder None, abgelehnte Kandidaten) zurueck."""
     def pref(m):
@@ -303,14 +317,12 @@ def pick_test_driver(root, test_mains, hdirs):
         if str(d) == ".":
             files = [m]
         else:
-            files = sorted(f.relative_to(root).as_posix() for f in (root / d).rglob("*.c"))
-        mains_here = [f for f in files
-                      if MAIN_RE.search((root / f).read_text(errors="replace"))]
-        if len(mains_here) != 1:
-            rejected.append((m, f"{len(mains_here)} Dateien mit main im Ordner"))
-            continue
+            all_c = sorted(f.relative_to(root).as_posix() for f in (root / d).rglob("*.c"))
+            andere = [f for f in all_c if f != m
+                      and MAIN_RE.search((root / f).read_text(errors="replace"))]
+            files = [f for f in all_c if f not in andere]
         incs = list(hdirs) + [root / d]
-        bad = syntax_check(root, files, incs, plats=["stm32"])["stm32"]
+        bad = syntax_check(root, files, incs, plats=["stm32"], rtos=rtos)["stm32"]
         if bad:
             first = next(iter(bad.items()))
             rejected.append((m, f"{first[0]}: {first[1][:120]}"))
@@ -350,6 +362,7 @@ def init_main(argv):
     ap.add_argument("--name", help="Projektname (Standard: aus der URL)")
     ap.add_argument("--dest", default="~/testprojekte",
                     help="Ordner fuer den Klon (Standard: ~/testprojekte)")
+    ap.add_argument("--test", help="Test mit main waehlen (Pfad im Projekt)")
     ap.add_argument("--force", action="store_true",
                     help="vorhandene Rezepte und Treiber ueberschreiben")
     a = ap.parse_args(argv)
@@ -381,14 +394,30 @@ def init_main(argv):
     print("Pruefe Dateien mit dem Compiler (-fsyntax-only) ...")
     check = syntax_check(root, libs, hdirs, rtos=rtos)
     both_bad = sorted(set(check["stm32"]) & set(check["avr"]))
-    chosen, rejected = (None, []) if rtos else pick_test_driver(root, test_mains, hdirs)
+    tm = [a.test] if a.test else test_mains
+    chosen, rejected = pick_test_driver(root, tm, hdirs, rtos=rtos)
+
+    def braucht_rtos(files):
+        for f in files:
+            try:
+                t = (root / f).read_text(errors="replace")
+            except OSError:
+                continue
+            if FREERTOS_INC.search(t):
+                return True
+        return False
+    rtos_needed = rtos and braucht_rtos(
+        [f for f in libs if f not in both_bad] + (chosen["files"] if chosen else []))
 
     base_notes = []
     if rtos:
         base_notes.append(
             f"FreeRTOS erkannt: {len(kernel_files)} Kernel-Dateien des Projekts werden "
             "uebersprungen, es gilt unser Kernel. Die FreeRTOSConfig.h des Projekts wird "
-            "nicht benutzt, es gilt unsere (examples/freertos_minimal/<Board>).")
+            "nicht benutzt, es gilt unsere (examples/freertos_minimal/<Board>). "
+            + ("Die gewaehlten Dateien brauchen FreeRTOS: Rezept mit rtos."
+               if rtos_needed else
+               "Die gewaehlten Dateien brauchen FreeRTOS nicht: Rezept ohne rtos."))
         if own_config:
             base_notes.append(
                 "Das Projekt hat eine eigene FreeRTOSConfig.h in " + ", ".join(own_config)
@@ -413,14 +442,14 @@ def init_main(argv):
         "extra": [f"../examples/{name}/driver.c"],
         "threshold": 0, "quiet_ms": 3000, "max_ms": 100000,
     }
-    if rtos:
+    if rtos_needed:
         manual["rtos"] = "freertos"
         manual["config_dir"] = "../examples/freertos_minimal"
     protos = prototypes(hdirs)
     body = "\n".join(" *   " + p for p in protos) if protos else " *   (keine gefunden)"
     driver_path.parent.mkdir(parents=True, exist_ok=True)
     driver_path.write_text(
-        (RTOS_DRIVER if rtos else DRIVER).replace("@NAME@", name).replace("@PROTOS@", body)
+        (RTOS_DRIVER if rtos_needed else DRIVER).replace("@NAME@", name).replace("@PROTOS@", body)
               .replace("@UART@", UART_BLOCK).replace("@STDOUT@", STDOUT_SETUP),
         encoding="utf-8")
 
@@ -435,6 +464,10 @@ def init_main(argv):
         notes = base_notes + [
             f"Eigene Tests als Treiber: {chosen['main']} (Ordner {tdir}, "
             f"{len(tfiles)} Dateien, werden gebaut aber nicht instrumentiert)."]
+        andere_tests = [t for t in test_mains if t != chosen["main"]]
+        if andere_tests:
+            notes.append("Weitere Tests mit eigener main, nicht gewaehlt (jeder ist ein "
+                         "eigenes Programm, Auswahl mit init --test): " + ", ".join(andere_tests))
         tests_recipe = {
             "_comment": f"{name}: von 'covtool init' erzeugt (eigene Tests als Treiber).",
             "_quelle": a.source,
@@ -447,6 +480,9 @@ def init_main(argv):
             "define": [f"main={ident}_test_main"],
             "threshold": 0, "quiet_ms": 3000, "max_ms": 100000,
         }
+        if rtos_needed:
+            tests_recipe["rtos"] = "freertos"
+            tests_recipe["config_dir"] = "../examples/freertos_minimal"
         write_json(recipe_path, tests_recipe)
         write_json(manual_path, manual)
         tdriver_path.write_text(

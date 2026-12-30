@@ -1,0 +1,38 @@
+{
+  "_comment": "freertos-sensor-hub: von 'covtool init' erzeugt (eigene Tests als Treiber).",
+  "_quelle": "https://github.com/RohitPatel97/freertos-sensor-hub",
+  "_hinweise": [
+    "FreeRTOS erkannt: 0 Kernel-Dateien des Projekts werden uebersprungen, es gilt unser Kernel. Die FreeRTOSConfig.h des Projekts wird nicht benutzt, es gilt unsere (examples/freertos_minimal/<Board>). Die gewaehlten Dateien brauchen FreeRTOS nicht: Rezept ohne rtos.",
+    "Das Projekt hat eine eigene FreeRTOSConfig.h in /home/soani/testprojekte/freertos-sensor-hub/target/stm32f401re/Core/Inc. Der Ordner steht in include und kann unsere Config ueberdecken. Bei Fehlern aus include entfernen.",
+    "Auf beiden Boards nicht uebersetzbar und deshalb in skip: target/stm32f401re/Core/Src/app_freertos.c, target/stm32f401re/Core/Src/hub_stm32_port.c, target/stm32f401re/Core/Src/syscalls.c",
+    "Eigene Tests als Treiber: tests/c/test_core.c (Ordner tests/c, 1 Dateien, werden gebaut aber nicht instrumentiert).",
+    "Weitere Tests mit eigener main, nicht gewaehlt (jeder ist ein eigenes Programm, Auswahl mit init --test): tests/c/test_tx_queue.c"
+  ],
+  "project": "/home/soani/testprojekte/freertos-sensor-hub",
+  "exclude": [
+    "tests/c/test_core.c"
+  ],
+  "skip": [
+    "tests/c/test_tx_queue.c",
+    "sim/host_sim.c",
+    "target/stm32f401re/Core/Src/main.c",
+    "target/stm32f401re/Core/Src/app_freertos.c",
+    "target/stm32f401re/Core/Src/hub_stm32_port.c",
+    "target/stm32f401re/Core/Src/syscalls.c"
+  ],
+  "include": [
+    "/home/soani/testprojekte/freertos-sensor-hub/include",
+    "/home/soani/testprojekte/freertos-sensor-hub/include/sensor_hub",
+    "/home/soani/testprojekte/freertos-sensor-hub/target/stm32f401re/Core/Inc",
+    "/home/soani/testprojekte/freertos-sensor-hub/tests/c"
+  ],
+  "extra": [
+    "../examples/freertos-sensor-hub/test_driver.c"
+  ],
+  "define": [
+    "main=freertos_sensor_hub_test_main"
+  ],
+  "threshold": 0,
+  "quiet_ms": 3000,
+  "max_ms": 100000
+}

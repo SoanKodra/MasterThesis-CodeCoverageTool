@@ -364,3 +364,28 @@ Grenze (gemessen bei cJSON mit test.c): Erreicht ein Programm die Schwelle nie (
    - Alternative: Nur warnen und weitermachen. Verworfen, weil Bauen und Flashen unnötig Zeit kosten und der leere Bericht wie ein Ergebnis aussieht.
    - Grenze (Befund): Den FreeRTOS-Kernel selbst misst `init` nicht, weil `init` den Kernel des Projekts durch unseren ersetzt. Das geht nur von Hand, wie bei freertos_minimal mit den vier Demo-Dateien.
    - Gemessen: ja. Vorher leerer Bericht nach Flashen, nachher Abbruch mit der Meldung direkt nach dem Instrumentieren.
+
+62. `init`: mehrere Tests mit eigener main, Auswahl mit `--test`, auch bei FreeRTOS-Projekten
+   - Was: Liegen mehrere Tests mit `main()` im selben Ordner, wird jeder einzeln geprüft (die anderen `main`-Dateien gehören nicht zum Programm). Gewählt wird der erste, der für den STM32 übersetzt. Die übrigen stehen als Hinweis im Rezept. `init --test PFAD` wählt einen bestimmten. Eigene Tests werden auch bei FreeRTOS-Projekten gesucht (korrigiert gegenüber Punkt 60, dort war das zu pauschal ausgeschlossen).
+   - Warum: Gemessen an freertos-sensor-hub. Dort sind `tests/c/test_core.c` und `tests/c/test_tx_queue.c` zwei getrennte Programme im selben Ordner, `init` lehnte den Ordner vorher ab.
+   - Alternative: Alle Tests in ein Programm zusammenführen. Nicht möglich, weil jeder seine eigene `main` hat und das Tool ein Programm pro Lauf misst. Die Abdeckung mehrerer Läufe zu vereinigen ist nicht gebaut.
+   - Gemessen: ja.
+
+63. Eigene `exit()` im Rahmen für fremde Tests, `stderr` auf dem AVR
+   - Was: Der Rahmen für fremde Tests (`test_driver.c`) definiert eine eigene `exit()`, die `# exit(<Code>)` ausgibt und danach mit `cov_poll()` auf das Ende der Messung wartet. Auf dem AVR wird zusätzlich `stderr` auf die UART gesetzt.
+   - Warum: Der Test von freertos-sensor-hub beendet sich bei einem fehlgeschlagenen `CHECK` mit `fprintf(stderr, ...)` und `exit(EXIT_FAILURE)`. Auf dem AVR zeigt `stderr` ohne Setzen ins Leere, danach bleibt `exit()` stehen. Es kam nie ein Dump. Gemessen mit der seriellen Ausgabe: Nach dem Setzen von `stderr` erschien die Meldung `CHECK failed ... test_core.c:224`, der Dump kam aber erst mit der eigenen `exit()`.
+   - Alternative: Die Tests ändern (Kopie ohne `exit`). Verworfen, weil fremder Code unverändert bleiben soll (wie bei Punkt 42).
+   - Gemessen: ja. AVR 128/258 Marker (49,6 %), STM32 138/258 (53,5 %). Der Unterschied liegt nur in `telemetry.c` (AVR 24/38, STM32 34/38): Der Test endet auf dem AVR nach dem ersten fehlgeschlagenen `CHECK` (Zeile 224, es fehlt ein erwarteter Text in der formatierten Ausgabe). Ursache des fehlgeschlagenen CHECK nur vermutet (Gleitkomma-Format der avr-libc), nicht geprüft.
+
+64. `rtos` im Rezept nur, wenn die gewählten Dateien FreeRTOS brauchen
+   - Was: `init` erkennt FreeRTOS wie bisher und überspringt den Kernel des Projekts. In das Rezept kommt `rtos: freertos` aber nur, wenn die messbaren Dateien oder der gewählte Test `FreeRTOS.h` einbinden.
+   - Warum: Gemessen an freertos-sensor-hub, AVR, Test-Rahmen ohne gestarteten Scheduler: Mit `rtos` kommt kein Dump (zwei verschiedene Tests, beide ohne Dump), ohne `rtos` kommt er. Der STM32 läuft mit RTOS. Die Ursache im RTOS-Teil auf dem AVR ist nicht gefunden. Die Kern-Dateien des Projekts brauchen FreeRTOS nicht, also ist die Verdrahtung dort unnötig.
+   - Alternative: Immer `rtos` bei erkanntem FreeRTOS. Verworfen wegen des AVR-Befunds.
+   - Offen: Die Ursache für den fehlenden Dump mit RTOS und Test-Rahmen auf dem AVR ist nicht geklärt.
+   - Gemessen: ja (mit und ohne rtos, beide Tests).
+
+65. Grenze: Code in Headern wird nicht gemessen
+   - Was: Der Instrumentierer verarbeitet nur `.c`-Dateien. Code in Headern (zum Beispiel `static inline`) bekommt keine Marker.
+   - Befund: Der Test `test_tx_queue.c` von freertos-sensor-hub bindet nur `sensor_hub/tx_queue.h` ein, die Warteschlange liegt im Header. Ergebnis auf STM32 und AVR: 0 von 258 Markern, obwohl der Test läuft.
+   - Ergebnis freertos-sensor-hub mit `test_core.c`: STM32 138/258 (53,5 %). Pro Datei: bmp280 39/87, health 18/23, i2c_bus 19/41, mpu6050 0/39, processing 16/17, sensor_state 12/13, telemetry 34/38. `mpu6050.c` bleibt komplett unberührt, der Test prüft diese Datei nicht.
+   - Gemessen: ja.
