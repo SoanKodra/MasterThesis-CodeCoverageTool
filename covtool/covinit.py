@@ -207,14 +207,77 @@ def header_dirs(root, skip_dirs):
     return sorted(dirs)
 
 
-def syntax_check(root, files, incs, plats=None):
+REPO = ROOT.parent
+
+RTOS_DRIVER = r"""/* @NAME@: Treiber-Vorlage fuer FreeRTOS, von 'covtool init' erzeugt.
+ * Die Tasks des Projekts unten anlegen und seine Funktionen aufrufen.
+ * Funktionen des Projekts (Hilfe):
+@PROTOS@
+ */
+#include <stdint.h>
+#include "FreeRTOS.h"
+#include "task.h"
+#include "coverage.h"
+
+/* 32 Bit rechnen, sonst laeuft die Umrechnung bei 16 Bit Ticks (AVR) ueber */
+#define MS_TO_TICKS(ms) ((TickType_t)(((uint32_t)(ms) * configTICK_RATE_HZ) / 1000UL))
+
+static void vTestTask(void *pvParameters)
+{
+    (void)pvParameters;
+    /* TODO: hier die Funktionen des Projekts aufrufen */
+    for (;;) {
+        vTaskDelay(MS_TO_TICKS(1000));
+    }
+}
+
+int main(void)
+{
+    cov_platform_init();
+    cov_init();
+    xTaskCreate(vTestTask, "test", configMINIMAL_STACK_SIZE * 2, NULL,
+                tskIDLE_PRIORITY + 1, NULL);
+    vTaskStartScheduler();
+    for (;;) { }
+}
+"""
+RTOS_KERNEL = {"stm32": REPO / "m1-stm32" / "freertos_kernel",
+               "avr": REPO / "m5-rtos-avr" / "freertos_kernel"}
+FREERTOS_INC = re.compile(r'#\s*include\s*[<"]FreeRTOS\.h[>"]')
+
+
+def uses_freertos(root):
+    """True, wenn eine Quelldatei FreeRTOS.h einbindet."""
+    for f in list(root.rglob("*.c")) + list(root.rglob("*.h")):
+        if ".git" in f.parts:
+            continue
+        try:
+            text = f.read_text(errors="replace")
+        except OSError:
+            continue
+        if FREERTOS_INC.search(text):
+            return True
+    return False
+
+
+def rtos_incs(plat):
+    """Include-Ordner unseres Kernels und unserer Config, wie in covtool.py."""
+    k = RTOS_KERNEL[plat]
+    cfg = ROOT / "examples" / "freertos_minimal" / plat
+    if plat == "stm32":
+        return [k / "include", k / "portable", cfg]
+    return [k / "include", k, cfg]
+
+
+def syntax_check(root, files, incs, plats=None, rtos=False):
     result = {}
     for plat, (cc, flags) in TARGETS.items():
         if plats and plat not in plats:
             continue
         bad = {}
+        all_incs = list(incs) + (rtos_incs(plat) if rtos else [])
         for rel in files:
-            cmd = [cc] + flags + [f"-I{d}" for d in incs] + ["-fsyntax-only", str(root / rel)]
+            cmd = [cc] + flags + [f"-I{d}" for d in all_incs] + ["-fsyntax-only", str(root / rel)]
             try:
                 r = subprocess.run(cmd, capture_output=True, text=True,
                                    errors="replace", timeout=90)
@@ -304,12 +367,33 @@ def init_main(argv):
     root = get_project(a.source, name, a.dest)
     libs, tests, mains, test_mains, skip_dirs = classify(root)
     hdirs = header_dirs(root, skip_dirs)
+    rtos = uses_freertos(root)
+    kernel_files, own_config = [], []
+    if rtos:
+        kdirs = {Path(f).parent for f in libs
+                 if Path(f).name == "tasks.c" and (root / Path(f).parent / "list.c").exists()}
+        kernel_files = [f for f in libs
+                        if Path(f).parent in kdirs or "portable" in Path(f).parts]
+        libs = [f for f in libs if f not in kernel_files]
+        hdirs = [d for d in hdirs if not (d / "FreeRTOS.h").exists()
+                 and "portable" not in d.relative_to(root).parts]
+        own_config = [str(d) for d in hdirs if (d / "FreeRTOSConfig.h").exists()]
     print("Pruefe Dateien mit dem Compiler (-fsyntax-only) ...")
-    check = syntax_check(root, libs, hdirs)
+    check = syntax_check(root, libs, hdirs, rtos=rtos)
     both_bad = sorted(set(check["stm32"]) & set(check["avr"]))
-    chosen, rejected = pick_test_driver(root, test_mains, hdirs)
+    chosen, rejected = (None, []) if rtos else pick_test_driver(root, test_mains, hdirs)
 
     base_notes = []
+    if rtos:
+        base_notes.append(
+            f"FreeRTOS erkannt: {len(kernel_files)} Kernel-Dateien des Projekts werden "
+            "uebersprungen, es gilt unser Kernel. Die FreeRTOSConfig.h des Projekts wird "
+            "nicht benutzt, es gilt unsere (examples/freertos_minimal/<Board>).")
+        if own_config:
+            base_notes.append(
+                "Das Projekt hat eine eigene FreeRTOSConfig.h in " + ", ".join(own_config)
+                + ". Der Ordner steht in include und kann unsere Config ueberdecken. "
+                  "Bei Fehlern aus include entfernen.")
     if both_bad:
         base_notes.append("Auf beiden Boards nicht uebersetzbar und deshalb in skip: "
                           + ", ".join(both_bad))
@@ -317,7 +401,7 @@ def init_main(argv):
     # Rezept mit Treiber-Vorlage (zum Ausfuellen)
     skip_manual = [f"{d}/*" for d in skip_dirs]
     skip_manual += [t for t in tests if not any(t.startswith(d + "/") for d in skip_dirs)]
-    skip_manual += mains + both_bad
+    skip_manual += mains + both_bad + kernel_files
     manual = {
         "_comment": f"{name}: von 'covtool init' erzeugt (Treiber-Vorlage). Pruefen und anpassen.",
         "_quelle": a.source,
@@ -329,11 +413,14 @@ def init_main(argv):
         "extra": [f"../examples/{name}/driver.c"],
         "threshold": 0, "quiet_ms": 3000, "max_ms": 100000,
     }
+    if rtos:
+        manual["rtos"] = "freertos"
+        manual["config_dir"] = "../examples/freertos_minimal"
     protos = prototypes(hdirs)
     body = "\n".join(" *   " + p for p in protos) if protos else " *   (keine gefunden)"
     driver_path.parent.mkdir(parents=True, exist_ok=True)
     driver_path.write_text(
-        DRIVER.replace("@NAME@", name).replace("@PROTOS@", body)
+        (RTOS_DRIVER if rtos else DRIVER).replace("@NAME@", name).replace("@PROTOS@", body)
               .replace("@UART@", UART_BLOCK).replace("@STDOUT@", STDOUT_SETUP),
         encoding="utf-8")
 
@@ -380,6 +467,8 @@ def init_main(argv):
     for m in test_mains:
         print(f"    Test mit main: {m}")
     print(f"  Include-Ordner: {len(hdirs)}")
+    if rtos:
+        print(f"  FreeRTOS erkannt: {len(kernel_files)} Kernel-Dateien des Projekts uebersprungen")
     for plat in TARGETS:
         bad = check[plat]
         print(f"  Pruefung {plat}: {len(libs) - len(bad)}/{len(libs)} Dateien uebersetzbar")

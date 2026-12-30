@@ -179,6 +179,12 @@ def main():
         sys.exit("Fehler: bei --rtos freertos muss --config-dir angegeben werden "
                  "(Ordner mit FreeRTOSConfig.h, configUSE_IDLE_HOOK=1)")
 
+    if args.config_dir:
+        cd = Path(args.config_dir).expanduser()
+        sub = cd / args.platform
+        if not (cd / "FreeRTOSConfig.h").exists() and (sub / "FreeRTOSConfig.h").exists():
+            args.config_dir = str(sub)
+
     plat = PLATFORMS[args.platform]
     project = Path(args.project).expanduser().resolve()
     if not project.exists():
